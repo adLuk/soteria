@@ -17,22 +17,6 @@
  */
 package org.glassfish.soteria.mechanisms.openid;
 
-import static java.util.Collections.emptySet;
-import static java.util.Objects.isNull;
-import static java.util.Objects.nonNull;
-import static java.util.logging.Level.FINE;
-import static java.util.logging.Level.FINER;
-
-import java.util.HashSet;
-import java.util.List;
-import java.util.Set;
-import java.util.logging.Logger;
-
-import org.glassfish.soteria.mechanisms.openid.controller.TokenController;
-import org.glassfish.soteria.mechanisms.openid.domain.AccessTokenImpl;
-import org.glassfish.soteria.mechanisms.openid.domain.IdentityTokenImpl;
-import org.glassfish.soteria.mechanisms.openid.domain.OpenIdConfiguration;
-import org.glassfish.soteria.mechanisms.openid.domain.OpenIdContextImpl;
 import com.nimbusds.jose.Algorithm;
 import com.nimbusds.jwt.JWTClaimsSet;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -41,7 +25,23 @@ import jakarta.inject.Inject;
 import jakarta.security.enterprise.authentication.mechanism.http.HttpMessageContext;
 import jakarta.security.enterprise.credential.Credential;
 import jakarta.security.enterprise.identitystore.CredentialValidationResult;
-import jakarta.security.enterprise.identitystore.IdentityStore;
+import org.glassfish.soteria.authorization.spi.OidcIdentityStore;
+import org.glassfish.soteria.mechanisms.openid.controller.TokenController;
+import org.glassfish.soteria.mechanisms.openid.domain.AccessTokenImpl;
+import org.glassfish.soteria.mechanisms.openid.domain.IdentityTokenImpl;
+import org.glassfish.soteria.mechanisms.openid.domain.OpenIdConfiguration;
+import org.glassfish.soteria.mechanisms.openid.domain.OpenIdContextImpl;
+
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.logging.Logger;
+
+import static java.util.Collections.emptySet;
+import static java.util.Objects.isNull;
+import static java.util.Objects.nonNull;
+import static java.util.logging.Level.FINE;
+import static java.util.logging.Level.FINER;
 
 /**
  * Identity store validates the identity token and access token and returns the
@@ -52,7 +52,7 @@ import jakarta.security.enterprise.identitystore.IdentityStore;
  */
 @ApplicationScoped
 @Typed(OpenIdIdentityStore.class)
-public class OpenIdIdentityStore implements IdentityStore {
+public class OpenIdIdentityStore implements OidcIdentityStore {
 
     private static final Logger LOGGER = Logger.getLogger(OpenIdIdentityStore.class.getName());
 
