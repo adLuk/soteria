@@ -33,10 +33,8 @@ import org.glassfish.soteria.mechanisms.openid.domain.AccessTokenImpl;
 import org.glassfish.soteria.mechanisms.openid.domain.IdentityTokenImpl;
 import org.glassfish.soteria.mechanisms.openid.domain.OpenIdConfiguration;
 import org.glassfish.soteria.mechanisms.openid.domain.OpenIdContextImpl;
-
 import com.nimbusds.jose.Algorithm;
 import com.nimbusds.jwt.JWTClaimsSet;
-
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.inject.Typed;
 import jakarta.inject.Inject;
@@ -76,17 +74,17 @@ public class OpenIdIdentityStore implements IdentityStore {
 
         JWTClaimsSet idTokenClaims;
         if (isNull(context.getIdentityToken())) {
-            idTokenClaims = tokenController.validateIdToken(idToken, httpContext);
+            idTokenClaims = tokenController.validateIdToken(idToken, httpContext, configuration);
         } else {
             // If an ID Token is returned as a result of a token refresh request
-            idTokenClaims = tokenController.validateRefreshedIdToken(context.getIdentityToken(), idToken);
+            idTokenClaims = tokenController.validateRefreshedIdToken(context.getIdentityToken(), idToken, context.getProviderId());
         }
         context.setIdentityToken(idToken.withClaims(idTokenClaims));
 
         AccessTokenImpl accessToken = (AccessTokenImpl) credential.getAccessToken();
         if (nonNull(accessToken)) {
             tokenController.validateAccessToken(
-                    accessToken, idTokenAlgorithm, context.getIdentityToken().getClaims()
+                    accessToken, idTokenAlgorithm, context.getIdentityToken().getClaims(), context.getProviderId()
             );
             context.setAccessToken(accessToken);
         }
@@ -112,7 +110,7 @@ public class OpenIdIdentityStore implements IdentityStore {
     private String getCallerName() {
         String callerNameClaim = configuration.getClaimsConfiguration().getCallerNameClaim();
 
-        String callerName =  context.getIdentityToken().getJwtClaims().getStringClaim(callerNameClaim).orElse(null);
+        String callerName = context.getIdentityToken().getJwtClaims().getStringClaim(callerNameClaim).orElse(null);
         if (callerName == null) {
             callerName = context.getAccessToken().getJwtClaims().getStringClaim(callerNameClaim).orElse(null);
         }

@@ -21,17 +21,7 @@ import jakarta.annotation.security.RolesAllowed;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.context.Dependent;
 import jakarta.enterprise.event.Observes;
-import jakarta.enterprise.inject.spi.AfterBeanDiscovery;
-import jakarta.enterprise.inject.spi.Annotated;
-import jakarta.enterprise.inject.spi.AnnotatedType;
-import jakarta.enterprise.inject.spi.Bean;
-import jakarta.enterprise.inject.spi.BeanManager;
-import jakarta.enterprise.inject.spi.BeforeBeanDiscovery;
-import jakarta.enterprise.inject.spi.DefinitionException;
-import jakarta.enterprise.inject.spi.Extension;
-import jakarta.enterprise.inject.spi.ProcessBean;
-import jakarta.enterprise.inject.spi.ProcessManagedBean;
-import jakarta.enterprise.inject.spi.ProcessSessionBean;
+import jakarta.enterprise.inject.spi.*;
 import jakarta.security.enterprise.authentication.mechanism.http.AutoApplySession;
 import jakarta.security.enterprise.authentication.mechanism.http.BasicAuthenticationMechanismDefinition;
 import jakarta.security.enterprise.authentication.mechanism.http.CustomFormAuthenticationMechanismDefinition;
@@ -50,19 +40,15 @@ import jakarta.security.enterprise.identitystore.LdapIdentityStoreDefinition;
 
 import java.lang.annotation.Annotation;
 import java.time.Duration;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Objects;
-import java.util.Optional;
-import java.util.Set;
+import java.util.*;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import java.util.stream.Stream;
 
 import org.glassfish.soteria.SecurityContextImpl;
 import org.glassfish.soteria.SoteriaServiceProviders;
+import org.glassfish.soteria.authorization.spi.MultiOpenIdAuthenticationMechanismDefinition;
+import org.glassfish.soteria.authorization.spi.NamedOpenIdDefinition;
 import org.glassfish.soteria.cdi.spi.BeanDecorator;
 import org.glassfish.soteria.cdi.spi.WebXmlLoginConfig;
 import org.glassfish.soteria.identitystores.DatabaseIdentityStore;
@@ -78,6 +64,10 @@ import org.glassfish.soteria.mechanisms.FormAuthenticationMechanism;
 import org.glassfish.soteria.mechanisms.JWTAuthenticationMechanism;
 import org.glassfish.soteria.mechanisms.OpenIdAuthenticationMechanism;
 import org.glassfish.soteria.mechanisms.openid.OpenIdIdentityStore;
+import org.glassfish.soteria.mechanisms.openid.config.InMemoryOpenIdAuthenticationMechanismDefinitionRepository;
+import org.glassfish.soteria.mechanisms.openid.config.OpenIdAuthenticationMechanismDefinitionConsumer;
+import org.glassfish.soteria.mechanisms.openid.config.OpenIdAuthenticationMechanismDefinitionRepository;
+import org.glassfish.soteria.mechanisms.openid.config.OpenIdDefaultProviderIdConsumer;
 import org.glassfish.soteria.mechanisms.openid.controller.AuthenticationController;
 import org.glassfish.soteria.mechanisms.openid.controller.ConfigurationController;
 import org.glassfish.soteria.mechanisms.openid.controller.JWTValidator;
@@ -103,40 +93,81 @@ public class CdiExtension implements Extension {
     private List<Bean<HttpAuthenticationMechanism>> authenticationMechanismBeans = new ArrayList<>();
     private List<Bean<?>> extraBeans = new ArrayList<>();
     private Set<String> rolesFromRolesAllowed = new HashSet<>();
+    private Map<String, OpenIdAuthenticationMechanismDefinition> openIdAuthenticationMechanismDefinitions = new HashMap<>();
+    private String defaultOIdcProvider;
+
+    private List<OpenIdAuthenticationMechanismDefinitionConsumer> configurationConsumer = new ArrayList<>();
+    private List<OpenIdDefaultProviderIdConsumer> defaultConfigurationConsumer = new ArrayList<>();
+    private OpenIdAuthenticationMechanismDefinitionRepository openIdAuthenticationMechanismRepository;
+    private IdentityStore identityStore;
 
     private boolean httpAuthenticationMechanismFound;
 
     public void register(@Observes BeforeBeanDiscovery beforeBean, BeanManager beanManager) {
         addAnnotatedTypes(beforeBean, beanManager,
-            AutoApplySessionInterceptor.class,
-            RememberMeInterceptor.class,
-            LoginToContinueInterceptor.class,
-            FormAuthenticationMechanism.class,
-            CustomFormAuthenticationMechanism.class,
-            SecurityContextImpl.class,
-            IdentityStoreHandler.class,
-            Pbkdf2PasswordHashImpl.class,
+                AutoApplySessionInterceptor.class,
+                RememberMeInterceptor.class,
+                LoginToContinueInterceptor.class,
+                FormAuthenticationMechanism.class,
+                CustomFormAuthenticationMechanism.class,
+                SecurityContextImpl.class,
+                IdentityStoreHandler.class,
+                Pbkdf2PasswordHashImpl.class,
 
-            // OpenID types
-            AuthenticationController.class,
-            ConfigurationController.class,
-            NonceController.class,
-            ProviderMetadataController.class,
-            StateController.class,
-            TokenController.class,
-            UserInfoController.class,
-            OpenIdContextImpl.class,
-            OpenIdIdentityStore.class,
-            OpenIdAuthenticationMechanism.class,
-            JWTValidator.class
+                // OpenID types
+                AuthenticationController.class,
+                ConfigurationController.class,
+                NonceController.class,
+                ProviderMetadataController.class,
+                StateController.class,
+                TokenController.class,
+                UserInfoController.class,
+                OpenIdContextImpl.class,
+                OpenIdIdentityStore.class,
+                OpenIdAuthenticationMechanism.class,
+                JWTValidator.class
         );
+    }
+
+    /**
+     * Load OpenIdAuthenticationMechanismDefinition annotations defined in project to configure IODC based security
+     * providers.
+     *
+     * @param eventIn an event to process with annotated type as payload.
+     * @param <T>     type of bean.
+     */
+    public <T> void processAnnotations(@Observes ProcessAnnotatedType<T> eventIn) {
+        AnnotatedType<T> annotatedType = eventIn.getAnnotatedType();
+        if (annotatedType.isAnnotationPresent(OpenIdAuthenticationMechanismDefinition.class)) {
+            OpenIdAuthenticationMechanismDefinition definition = annotatedType.getAnnotation(OpenIdAuthenticationMechanismDefinition.class);
+            validateOpenIdParametersFormat(definition);
+            Class<?>[] qualifiers = definition.qualifiers();
+            String key;
+            if (qualifiers.length == 0) {
+                key = annotatedType.getJavaClass().getName();
+            } else {
+                key = qualifiers[0].getName();
+            }
+            if (defaultOIdcProvider == null) {
+                defaultOIdcProvider = key;
+            }
+            openIdAuthenticationMechanismDefinitions.put(key, definition);
+        }
+        if (eventIn.getAnnotatedType().isAnnotationPresent(MultiOpenIdAuthenticationMechanismDefinition.class)) {
+            MultiOpenIdAuthenticationMechanismDefinition multiOpenIdAuthenticationMechanismDefinition = eventIn.getAnnotatedType().getAnnotation(MultiOpenIdAuthenticationMechanismDefinition.class);
+            defaultOIdcProvider = multiOpenIdAuthenticationMechanismDefinition.defaultProvider();
+            for (NamedOpenIdDefinition openIdAuthenticationMechanismDefinition : multiOpenIdAuthenticationMechanismDefinition.value()) {
+                String key = openIdAuthenticationMechanismDefinition.name();
+                OpenIdAuthenticationMechanismDefinition definition = openIdAuthenticationMechanismDefinition.definition();
+                validateOpenIdParametersFormat(definition);
+                openIdAuthenticationMechanismDefinitions.put(key, definition);
+            }
+        }
     }
 
     public <T> void processBean(@Observes ProcessBean<T> eventIn, BeanManager beanManager) {
         ProcessBean<T> event = eventIn; // JDK8 u60 workaround
         Class<?> beanClass = event.getBean().getBeanClass();
-
-
 
         //   I D E N T I T Y    S T O R E S
 
@@ -167,8 +198,8 @@ public class CdiExtension implements Extension {
                     .types(Object.class, IdentityStore.class, DatabaseIdentityStore.class)
                     .addToId(DatabaseIdentityStoreDefinition.class)
                     .create(e -> new DatabaseIdentityStore(
-                        DatabaseIdentityStoreDefinitionAnnotationLiteral.eval(
-                            dataBaseIdentityStoreDefinition)))
+                            DatabaseIdentityStoreDefinitionAnnotationLiteral.eval(
+                                    dataBaseIdentityStoreDefinition)))
             );
         });
 
@@ -184,11 +215,10 @@ public class CdiExtension implements Extension {
                     .types(Object.class, IdentityStore.class, LdapIdentityStore.class)
                     .addToId(LdapIdentityStoreDefinition.class)
                     .create(e -> new LdapIdentityStore(
-                        LdapIdentityStoreDefinitionAnnotationLiteral.eval(
-                            ldapIdentityStoreDefinition)))
+                            LdapIdentityStoreDefinitionAnnotationLiteral.eval(
+                                    ldapIdentityStoreDefinition)))
             );
         });
-
 
 
         //   A U T H E N T I C A T I O N     M E C H A N I S M S
@@ -197,93 +227,107 @@ public class CdiExtension implements Extension {
         // BasicAuthenticationMechanism
 
         getAnnotation(beanManager, event.getAnnotated(), BasicAuthenticationMechanismDefinition.List.class)
-            .ifPresent(list -> {
-                for (var basicAuthenticationMechanismDefinition : list.value()) {
-                    createBasicAuthenticationMechanismBean(basicAuthenticationMechanismDefinition, beanClass);
-                }
-        });
+                .ifPresent(list -> {
+                    for (var basicAuthenticationMechanismDefinition : list.value()) {
+                        createBasicAuthenticationMechanismBean(basicAuthenticationMechanismDefinition, beanClass);
+                    }
+                });
 
         getAnnotation(beanManager, event.getAnnotated(), BasicAuthenticationMechanismDefinition.class)
-            .ifPresent(basicAuthenticationMechanismDefinition -> {
-                createBasicAuthenticationMechanismBean(basicAuthenticationMechanismDefinition, beanClass);
-        });
+                .ifPresent(basicAuthenticationMechanismDefinition -> {
+                    createBasicAuthenticationMechanismBean(basicAuthenticationMechanismDefinition, beanClass);
+                });
 
 
         // FormAuthenticationMechanism
 
         getAnnotation(beanManager, event.getAnnotated(), FormAuthenticationMechanismDefinition.List.class)
-        .ifPresent(list -> {
-            for (var formAuthenticationMechanismDefinition : list.value()) {
-                createFormAuthenticationMechanismBean(formAuthenticationMechanismDefinition, beanClass);
-            }
-        });
+                .ifPresent(list -> {
+                    for (var formAuthenticationMechanismDefinition : list.value()) {
+                        createFormAuthenticationMechanismBean(formAuthenticationMechanismDefinition, beanClass);
+                    }
+                });
 
         getAnnotation(beanManager, event.getAnnotated(), FormAuthenticationMechanismDefinition.class)
-            .ifPresent(formAuthenticationMechanismDefinition -> {
-                createFormAuthenticationMechanismBean(formAuthenticationMechanismDefinition, beanClass);
-        });
+                .ifPresent(formAuthenticationMechanismDefinition -> {
+                    createFormAuthenticationMechanismBean(formAuthenticationMechanismDefinition, beanClass);
+                });
 
 
         // CustomFormAuthenticationMechanism
 
         getAnnotation(beanManager, event.getAnnotated(), CustomFormAuthenticationMechanismDefinition.List.class)
-            .ifPresent(list -> {
-                for (var customFormAuthenticationMechanismDefinition : list.value()) {
-                    createCustomFormAuthenticationMechanismBean(customFormAuthenticationMechanismDefinition, beanClass);
-                }
-        });
+                .ifPresent(list -> {
+                    for (var customFormAuthenticationMechanismDefinition : list.value()) {
+                        createCustomFormAuthenticationMechanismBean(customFormAuthenticationMechanismDefinition, beanClass);
+                    }
+                });
 
         getAnnotation(beanManager, event.getAnnotated(), CustomFormAuthenticationMechanismDefinition.class)
-            .ifPresent(customFormAuthenticationMechanismDefinition -> {
-                createCustomFormAuthenticationMechanismBean(customFormAuthenticationMechanismDefinition, beanClass);
-        });
+                .ifPresent(customFormAuthenticationMechanismDefinition -> {
+                    createCustomFormAuthenticationMechanismBean(customFormAuthenticationMechanismDefinition, beanClass);
+                });
 
 
         // JwtAuthenticationMechanism
 
         getAnnotation(beanManager, event.getAnnotated(), JwtAuthenticationMechanismDefinition.List.class)
-            .ifPresent(list -> {
-                for (var jwtAuthenticationMechanismDefinition : list.value()) {
-                    createJwtFormAuthenticationMechanismBean(jwtAuthenticationMechanismDefinition, beanClass);
-                }
-        });
+                .ifPresent(list -> {
+                    for (var jwtAuthenticationMechanismDefinition : list.value()) {
+                        createJwtFormAuthenticationMechanismBean(jwtAuthenticationMechanismDefinition, beanClass);
+                    }
+                });
 
         getAnnotation(beanManager, event.getAnnotated(), JwtAuthenticationMechanismDefinition.class)
-            .ifPresent(jwtAuthenticationMechanismDefinition -> {
-                createJwtFormAuthenticationMechanismBean(jwtAuthenticationMechanismDefinition, beanClass);
-        });
+                .ifPresent(jwtAuthenticationMechanismDefinition -> {
+                    createJwtFormAuthenticationMechanismBean(jwtAuthenticationMechanismDefinition, beanClass);
+                });
 
 
         // OpenIdAuthenticationMechanism
+        if (beanClass.isAssignableFrom(OpenIdAuthenticationMechanismDefinitionConsumer.class)) {
+            configurationConsumer.add((OpenIdAuthenticationMechanismDefinitionConsumer) event.getBean());
+        }
+        if (beanClass.isAssignableFrom(OpenIdDefaultProviderIdConsumer.class)) {
+            defaultConfigurationConsumer.add((OpenIdDefaultProviderIdConsumer) event.getBean());
+        }
 
-        Optional<OpenIdAuthenticationMechanismDefinition> opentionalOpenIdMechanism = getAnnotation(beanManager, event.getAnnotated(), OpenIdAuthenticationMechanismDefinition.class);
-        opentionalOpenIdMechanism.ifPresent(definition -> {
-            logActivatedAuthenticationMechanism(OpenIdAuthenticationMechanismDefinition.class, beanClass);
+        if (beanClass.isAssignableFrom(OpenIdAuthenticationMechanismDefinitionRepository.class)) {
+            if (openIdAuthenticationMechanismRepository == null) {
+                openIdAuthenticationMechanismRepository = (OpenIdAuthenticationMechanismDefinitionRepository) event.getBean();
+            } else {
+                event.addDefinitionError(new Exception("Only one OpenIdAuthenticationMechanismDefinitionRepository is allowed"));
+            }
+        }
+        //TODO identify existing HttpAuthenticationMechanismDefinitionRepository and HttpAuthenticationMechanismDefinitionConsumer beans, and auto-create them if they don't exist.
 
-            validateOpenIdParametersFormat(definition);
-
-            authenticationMechanismBeans.add(new CdiProducer<HttpAuthenticationMechanism>()
-                    .scope(ApplicationScoped.class)
-                    .types(HttpAuthenticationMechanism.class)
-                    .qualifiers(createQualifierAnnotationInstances(definition.qualifiers()))
-                    .addToId(OpenIdAuthenticationMechanism.class)
-                    .create(e -> getBeanReference(OpenIdAuthenticationMechanism.class)));
-
-            identityStoreBeans.add(new CdiProducer<IdentityStore>()
-                    .scope(ApplicationScoped.class)
-                    .types(IdentityStore.class)
-                    .addToId(OpenIdIdentityStore.class)
-                    .create(e -> getBeanReference(OpenIdIdentityStore.class))
-            );
-
-            extraBeans.add(new CdiProducer<OpenIdAuthenticationMechanismDefinition>()
-                    .scope(ApplicationScoped.class)
-                    .types(OpenIdAuthenticationMechanismDefinition.class)
-                    .addToId("OpenId Definition")
-                    .create(e -> definition)
-            );
-        });
-
+//        Optional<OpenIdAuthenticationMechanismDefinition> opentionalOpenIdMechanism = getAnnotation(beanManager, event.getAnnotated(), OpenIdAuthenticationMechanismDefinition.class);
+//        opentionalOpenIdMechanism.ifPresent(definition -> {
+//            logActivatedAuthenticationMechanism(OpenIdAuthenticationMechanismDefinition.class, beanClass);
+//
+//            validateOpenIdParametersFormat(definition);
+//
+//            authenticationMechanismBeans.add(new CdiProducer<HttpAuthenticationMechanism>()
+//                    .scope(ApplicationScoped.class)
+//                    .types(HttpAuthenticationMechanism.class)
+//                    .qualifiers(createQualifierAnnotationInstances(definition.qualifiers()))
+//                    .addToId(OpenIdAuthenticationMechanism.class)
+//                    .create(e -> getBeanReference(OpenIdAuthenticationMechanism.class)));
+//
+//            identityStoreBeans.add(new CdiProducer<IdentityStore>()
+//                    .scope(ApplicationScoped.class)
+//                    .types(IdentityStore.class)
+//                    .addToId(OpenIdIdentityStore.class)
+//                    .create(e -> getBeanReference(OpenIdIdentityStore.class))
+//            );
+//
+//            extraBeans.add(new CdiProducer<OpenIdAuthenticationMechanismDefinition>()
+//                    .scope(ApplicationScoped.class)
+//                    .types(OpenIdAuthenticationMechanismDefinition.class)
+//                    .addToId("OpenId Definition")
+//                    .create(e -> definition)
+//            );
+//        });
 
 
         if (event.getBean().getTypes().contains(HttpAuthenticationMechanism.class)) {
@@ -303,14 +347,14 @@ public class CdiExtension implements Extension {
                 .qualifiers(createQualifierAnnotationInstances(basicAuthenticationMechanismDefinition.qualifiers()))
                 .addToId(BasicAuthenticationMechanismDefinition.class + toString(basicAuthenticationMechanismDefinition.qualifiers()))
                 .create(e -> new BasicAuthenticationMechanism(
-                    BasicAuthenticationMechanismDefinitionAnnotationLiteral.eval(
-                        basicAuthenticationMechanismDefinition))));
+                        BasicAuthenticationMechanismDefinitionAnnotationLiteral.eval(
+                                basicAuthenticationMechanismDefinition))));
     }
 
     private String toString(Class<?>[] qualifiers) {
         return Arrays.stream(qualifiers)
-                     .map(Object::toString)
-                     .collect(joining(", "));
+                .map(Object::toString)
+                .collect(joining(", "));
 
     }
 
@@ -326,7 +370,7 @@ public class CdiExtension implements Extension {
                     FormAuthenticationMechanism authMethod = CdiUtils.getBeanReference(FormAuthenticationMechanism.class);
 
                     authMethod.setLoginToContinue(
-                        LoginToContinueAnnotationLiteral.eval(formAuthenticationMechanismDefinition.loginToContinue()));
+                            LoginToContinueAnnotationLiteral.eval(formAuthenticationMechanismDefinition.loginToContinue()));
 
                     return authMethod;
                 }));
@@ -344,7 +388,7 @@ public class CdiExtension implements Extension {
                     CustomFormAuthenticationMechanism authMethod = CdiUtils.getBeanReference(CustomFormAuthenticationMechanism.class);
 
                     authMethod.setLoginToContinue(
-                        LoginToContinueAnnotationLiteral.eval(customFormAuthenticationMechanismDefinition.loginToContinue()));
+                            LoginToContinueAnnotationLiteral.eval(customFormAuthenticationMechanismDefinition.loginToContinue()));
 
                     return authMethod;
                 }));
@@ -419,37 +463,37 @@ public class CdiExtension implements Extension {
 
         // Aggregate bean class + its methods, then pull roles via stream
         Stream.concat(
-                Stream.of(annotatedBeanClass),
-                annotatedBeanClass.getMethods()
-                                  .stream())
-              .map(rolesAllowed -> rolesAllowed.getAnnotation(RolesAllowed.class))
-              .filter(Objects::nonNull)
-              .map(RolesAllowed::value)
-              .forEach(role -> addAll(rolesFromRolesAllowed, role));
+                        Stream.of(annotatedBeanClass),
+                        annotatedBeanClass.getMethods()
+                                .stream())
+                .map(rolesAllowed -> rolesAllowed.getAnnotation(RolesAllowed.class))
+                .filter(Objects::nonNull)
+                .map(RolesAllowed::value)
+                .forEach(role -> addAll(rolesFromRolesAllowed, role));
     }
 
 
     public void afterBean(final @Observes AfterBeanDiscovery afterBeanDiscovery, BeanManager beanManager) {
 
-       BeanDecorator decorator = SoteriaServiceProviders.getServiceProvider(BeanDecorator.class);
-       WebXmlLoginConfig loginConfig = SoteriaServiceProviders.getServiceProvider(WebXmlLoginConfig.class);
+        BeanDecorator decorator = SoteriaServiceProviders.getServiceProvider(BeanDecorator.class);
+        WebXmlLoginConfig loginConfig = SoteriaServiceProviders.getServiceProvider(WebXmlLoginConfig.class);
 
-       if (!identityStoreBeans.isEmpty()) {
-           for (Bean<IdentityStore> identityStoreBean : identityStoreBeans) {
-               afterBeanDiscovery.addBean(decorator.decorateBean(identityStoreBean, IdentityStore.class, beanManager));
-           }
-       }
+        if (!identityStoreBeans.isEmpty()) {
+            for (Bean<IdentityStore> identityStoreBean : identityStoreBeans) {
+                afterBeanDiscovery.addBean(decorator.decorateBean(identityStoreBean, IdentityStore.class, beanManager));
+            }
+        }
 
         if (authenticationMechanismBeans.isEmpty() && loginConfig.getAuthMethod() != null) {
 
             if ("basic".equalsIgnoreCase(loginConfig.getAuthMethod())) {
                 authenticationMechanismBeans.add(new CdiProducer<HttpAuthenticationMechanism>()
-                    .scope(ApplicationScoped.class)
-                    .types(Object.class, HttpAuthenticationMechanism.class, BasicAuthenticationMechanism.class)
-                    .addToId(BasicAuthenticationMechanismDefinition.class)
-                    .create(e ->
-                        new BasicAuthenticationMechanism(
-                            new BasicAuthenticationMechanismDefinitionAnnotationLiteral(loginConfig.getRealmName()))));
+                        .scope(ApplicationScoped.class)
+                        .types(Object.class, HttpAuthenticationMechanism.class, BasicAuthenticationMechanism.class)
+                        .addToId(BasicAuthenticationMechanismDefinition.class)
+                        .create(e ->
+                                new BasicAuthenticationMechanism(
+                                        new BasicAuthenticationMechanismDefinitionAnnotationLiteral(loginConfig.getRealmName()))));
 
                 httpAuthenticationMechanismFound = true;
             } else if ("form".equalsIgnoreCase(loginConfig.getAuthMethod())) {
@@ -461,11 +505,11 @@ public class CdiExtension implements Extension {
                             FormAuthenticationMechanism authMethod = CdiUtils.getBeanReference(FormAuthenticationMechanism.class);
 
                             authMethod.setLoginToContinue(
-                                new LoginToContinueAnnotationLiteral(
-                                    loginConfig.getFormLoginPage(),
-                                    true, null,
-                                    loginConfig.getFormErrorPage())
-                                );
+                                    new LoginToContinueAnnotationLiteral(
+                                            loginConfig.getFormLoginPage(),
+                                            true, null,
+                                            loginConfig.getFormErrorPage())
+                            );
 
                             return authMethod;
                         }));
@@ -479,50 +523,88 @@ public class CdiExtension implements Extension {
             }
         }
 
-        for (Bean<?> bean : extraBeans) {
-            afterBeanDiscovery.addBean(bean);
+
+        if (openIdAuthenticationMechanismDefinitions != null) {
+            defaultConfigurationConsumer.forEach(consumer -> consumer.accept(defaultOIdcProvider));
+            configurationConsumer.forEach(consumer -> consumer.accept(openIdAuthenticationMechanismDefinitions));
+            logActivatedAuthenticationMechanism(OpenIdAuthenticationMechanismDefinition.class, OpenIdAuthenticationMechanismDefinitionRepository.class);
+
+            if (openIdAuthenticationMechanismRepository == null) {
+                openIdAuthenticationMechanismRepository = new InMemoryOpenIdAuthenticationMechanismDefinitionRepository(openIdAuthenticationMechanismDefinitions);
+                afterBeanDiscovery.addBean(new CdiProducer<OpenIdAuthenticationMechanismDefinitionRepository>()
+                        .scope(ApplicationScoped.class)
+                        .types(OpenIdAuthenticationMechanismDefinitionRepository.class)
+                        .addToId("OpenId Definition Repository")
+                        .create(e -> openIdAuthenticationMechanismRepository));
+            }
+
+            if (identityStore == null) {
+                CdiProducer<IdentityStore> identityStoreBean = new CdiProducer<IdentityStore>()
+                        .scope(ApplicationScoped.class)
+                        .types(IdentityStore.class)
+                        .addToId(OpenIdIdentityStore.class)
+                        .create(e -> getBeanReference(OpenIdIdentityStore.class));
+                afterBeanDiscovery.addBean(decorator.decorateBean(identityStoreBean, IdentityStore.class, beanManager));
+            }
+
+            if(!httpAuthenticationMechanismFound){
+                CdiProducer<HttpAuthenticationMechanism> authenticationMechanismBean = new CdiProducer<HttpAuthenticationMechanism>()
+                        .scope(ApplicationScoped.class)
+                        .types(HttpAuthenticationMechanism.class)
+//                        .qualifiers(createQualifierAnnotationInstances(definition.qualifiers()))
+                        .addToId(OpenIdAuthenticationMechanism.class)
+                        .create(e -> getBeanReference(OpenIdAuthenticationMechanism.class));
+                decorator.decorateBean(authenticationMechanismBean, HttpAuthenticationMechanism.class, beanManager);
+            }
+
+        } else if (!configurationConsumer.isEmpty()) {
+            configurationConsumer.forEach(consumer -> consumer.accept(null));
         }
 
-        if (extraBeans.isEmpty()) {
-            // Publish empty definition to prevent injection errors. The helper components will not work, but
-            // will not cause definition error. This is quite unlucky situation, but when definition is on an
-            // alternative bean we don't know before this moment whether the bean is enabled or not.
-
-            // Probably can circumvent this using programmatic lookup or Instance injection
-            afterBeanDiscovery.addBean()
-                .scope(Dependent.class)
-                .types(OpenIdAuthenticationMechanismDefinition.class)
-                .id("Null OpenId Definition")
-                .createWith(cc -> null);
-        }
-
+//        for (Bean<?> bean : extraBeans) {
+//            afterBeanDiscovery.addBean(bean);
+//        }
+//
+//        if (extraBeans.isEmpty()) {
+//            // Publish empty definition to prevent injection errors. The helper components will not work, but
+//            // will not cause definition error. This is quite unlucky situation, but when definition is on an
+//            // alternative bean we don't know before this moment whether the bean is enabled or not.
+//
+//            // Probably can circumvent this using programmatic lookup or Instance injection
+//            afterBeanDiscovery.addBean()
+//                    .scope(Dependent.class)
+//                    .types(OpenIdAuthenticationMechanismDefinition.class)
+//                    .id("Null OpenId Definition")
+//                    .createWith(cc -> null);
+//        }
+//
         afterBeanDiscovery.addBean(
-            decorator.decorateBean(
-                new CdiProducer<IdentityStoreHandler>()
-                    .scope(ApplicationScoped.class)
-                    .types(Object.class, IdentityStoreHandler.class)
-                    .addToId(IdentityStoreHandler.class)
-                    .create(e -> {
-                        DefaultIdentityStoreHandler defaultIdentityStoreHandler = new DefaultIdentityStoreHandler();
-                        defaultIdentityStoreHandler.init();
-                        return defaultIdentityStoreHandler;
-                    }),
-                IdentityStoreHandler.class,
-                beanManager));
+                decorator.decorateBean(
+                        new CdiProducer<IdentityStoreHandler>()
+                                .scope(ApplicationScoped.class)
+                                .types(Object.class, IdentityStoreHandler.class)
+                                .addToId(IdentityStoreHandler.class)
+                                .create(e -> {
+                                    DefaultIdentityStoreHandler defaultIdentityStoreHandler = new DefaultIdentityStoreHandler();
+                                    defaultIdentityStoreHandler.init();
+                                    return defaultIdentityStoreHandler;
+                                }),
+                        IdentityStoreHandler.class,
+                        beanManager));
 
         afterBeanDiscovery.addBean(
                 decorator.decorateBean(
-                    new CdiProducer<HttpAuthenticationMechanismHandler>()
-                        .scope(ApplicationScoped.class)
-                        .types(Object.class, HttpAuthenticationMechanismHandler.class)
-                        .addToId(HttpAuthenticationMechanismHandler.class)
-                        .create(e -> {
-                            DefaultHttpAuthenticationMechanismHandler defaultHttpAuthenticationMechanismHandler = new DefaultHttpAuthenticationMechanismHandler();
-                            defaultHttpAuthenticationMechanismHandler.init();
-                            return defaultHttpAuthenticationMechanismHandler;
-                        }),
-                    HttpAuthenticationMechanismHandler.class,
-                    beanManager));
+                        new CdiProducer<HttpAuthenticationMechanismHandler>()
+                                .scope(ApplicationScoped.class)
+                                .types(Object.class, HttpAuthenticationMechanismHandler.class)
+                                .addToId(HttpAuthenticationMechanismHandler.class)
+                                .create(e -> {
+                                    DefaultHttpAuthenticationMechanismHandler defaultHttpAuthenticationMechanismHandler = new DefaultHttpAuthenticationMechanismHandler();
+                                    defaultHttpAuthenticationMechanismHandler.init();
+                                    return defaultHttpAuthenticationMechanismHandler;
+                                }),
+                        HttpAuthenticationMechanismHandler.class,
+                        beanManager));
     }
 
     public boolean isHttpAuthenticationMechanismFound() {
@@ -550,9 +632,9 @@ public class CdiExtension implements Extension {
                     && !annotated.isAnnotationPresent(jakarta.interceptor.Interceptor.class)
                     && !HttpAuthenticationMechanism.class.isAssignableFrom(beanClass)) {
                 LOGGER.log(Level.WARNING, "Only classes implementing {0} may be annotated with {1}. {2} is annotated, but the interceptor won't take effect on it.", new Object[]{
-                    HttpAuthenticationMechanism.class.getName(),
-                    annotation.getName(),
-                    beanClass.getName()});
+                        HttpAuthenticationMechanism.class.getName(),
+                        annotation.getName(),
+                        beanClass.getName()});
             }
         }
     }

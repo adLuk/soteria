@@ -34,6 +34,7 @@ import static org.glassfish.soteria.utils.Utils.isEmpty;
 import java.io.IOException;
 import java.util.logging.Logger;
 
+import org.glassfish.soteria.mechanisms.openid.OpenIdConfigurationProvider;
 import org.glassfish.soteria.mechanisms.openid.OpenIdState;
 import org.glassfish.soteria.mechanisms.openid.domain.OpenIdConfiguration;
 import org.glassfish.soteria.mechanisms.openid.domain.OpenIdNonce;
@@ -65,7 +66,7 @@ public class AuthenticationController {
     private NonceController nonceController;
 
     @Inject
-    private OpenIdConfiguration configuration;
+    private OpenIdConfigurationProvider configurationProvider;
 
     private static final Logger LOGGER = Logger.getLogger(AuthenticationController.class.getName());
 
@@ -78,18 +79,19 @@ public class AuthenticationController {
      * Consent/Authorization and sends the End-User back to the Client with an
      * Authorization Code.
      *
-     *
      * @param request
      * @param response
+     * @param providerId
      * @return
      */
-    public AuthenticationStatus authenticateUser(HttpServletRequest request, HttpServletResponse response) {
+    public AuthenticationStatus authenticateUser(HttpServletRequest request, HttpServletResponse response, String providerId) {
 
         /*
          * Client prepares an authentication request and redirect to the
          * Authorization Server. if query param value is invalid then OpenId
          * Connect provider redirect to error page (hosted in OP domain).
          */
+        OpenIdConfiguration configuration = configurationProvider.apply(providerId);
         UriBuilder authRequest
                 = UriBuilder.fromUri(configuration.getProviderMetadata().getAuthorizationEndpoint())
                         .queryParam(SCOPE, configuration.getScopes())
@@ -97,11 +99,11 @@ public class AuthenticationController {
                         .queryParam(CLIENT_ID, configuration.getClientId())
                         .queryParam(REDIRECT_URI, configuration.buildRedirectURI(request));
 
-        OpenIdState state = new OpenIdState();
-        authRequest.queryParam(OpenIdConstant.STATE, state.getValue());
+        OpenIdState state = new OpenIdState(providerId);
+        authRequest.queryParam(OpenIdConstant.STATE, state.format());
         stateController.store(state, configuration, request, response);
 
-        storeRequestURL(request, response);
+        storeRequestURL(request, response, configuration);
 
         // Add nonce for replay attack prevention
         if (configuration.isUseNonce()) {
@@ -135,7 +137,7 @@ public class AuthenticationController {
         return SEND_CONTINUE;
     }
 
-    private void storeRequestURL(HttpServletRequest request, HttpServletResponse response) {
+    private void storeRequestURL(HttpServletRequest request, HttpServletResponse response, OpenIdConfiguration configuration) {
         HttpStorageController storage = HttpStorageController.getInstance(configuration, request, response);
 
         storage.store(ORIGINAL_REQUEST, getFullURL(request));

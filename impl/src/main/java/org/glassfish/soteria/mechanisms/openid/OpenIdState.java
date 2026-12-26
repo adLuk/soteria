@@ -23,6 +23,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import org.glassfish.soteria.mechanisms.OpenIdAuthenticationMechanism;
+import org.glassfish.soteria.utils.Utils;
 
 /**
  * Class to hold state of OpenId
@@ -40,11 +41,13 @@ public class OpenIdState implements Serializable {
 
     private final String state;
 
+    private final String providerName;
+
     /**
      * Creates a new instance with a random UUID as the state.
      */
-    public OpenIdState() {
-        state = UUID.randomUUID().toString();
+    public OpenIdState(String providerName) {
+        this(providerName, UUID.randomUUID().toString());
     }
 
     /**
@@ -56,21 +59,39 @@ public class OpenIdState implements Serializable {
      *
      * @param state the state to encapsulate
      */
-    public OpenIdState(String state) {
+    public OpenIdState(String providerName, String state) {
+        this.providerName = providerName;
         this.state = state;
     }
 
     /**
      * Factory method which creates an {@link OpenIdState} if the
      * state provided is not NULL or empty.
+     *
      * @param state the state to create an {@link OpenIdState} from
      * @return an {@link OpenIdState} if the state provided is not NULL or empty
      */
     public static Optional<OpenIdState> from(String state) {
-        if (state == null || "".equals(state.trim())) {
-            return Optional.empty();
+        Optional<OpenIdState> retValue = Optional.empty();
+        if (!Utils.isBlank(state)) {
+            state = state.trim();
+            String[] split = state.split("~", 2);
+            if (split.length == 2) {
+                retValue = Optional.of(new OpenIdState(split[0], split[1]));
+            } else {
+                retValue = Optional.of(new OpenIdState("", state));
+            }
         }
-        return Optional.of(new OpenIdState(state.trim()));
+        return retValue;
+    }
+
+    /**
+     * Formats the state into a string value.
+     *
+     * @return value of state formatter for query parameter.
+     */
+    public String format() {
+        return providerName + "~" + state;
     }
 
     /**
@@ -82,17 +103,22 @@ public class OpenIdState implements Serializable {
         return state;
     }
 
+    public String getProviderName() {
+        return providerName;
+    }
+
     @Override
     public boolean equals(Object obj) {
         if (obj instanceof OpenIdState) {
-            return Objects.equals(this.state, ((OpenIdState)obj).state);
+            return Objects.equals(this.providerName, ((OpenIdState) obj).providerName)
+                    && Objects.equals(this.state, ((OpenIdState) obj).state);
         }
         return false;
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(this.state);
+        return Objects.hash(this.state, this.providerName);
     }
 
     @Override

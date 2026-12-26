@@ -55,6 +55,8 @@ module org.glassfish.soteria {
     opens org.glassfish.soteria.mechanisms.openid.controller;
     opens org.glassfish.soteria.mechanisms.openid.domain;
     opens org.glassfish.soteria.servlet;
+    exports org.glassfish.soteria.mechanisms.openid.config;
+    opens org.glassfish.soteria.mechanisms.openid.config;
 
     requires static com.nimbusds.jose.jwt;
     requires jakarta.annotation;

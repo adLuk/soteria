@@ -34,11 +34,15 @@ import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
+import jakarta.servlet.http.HttpServletRequest;
+import org.glassfish.soteria.mechanisms.openid.OpenIdConfigurationProvider;
+import org.glassfish.soteria.mechanisms.openid.OpenIdProviderIdExtractor;
+import org.glassfish.soteria.mechanisms.openid.config.OpenIdAuthenticationMechanismDefinitionRepository;
+import org.glassfish.soteria.mechanisms.openid.config.OpenIdDefaultProviderIdConsumer;
 import org.glassfish.soteria.mechanisms.openid.domain.ClaimsConfiguration;
 import org.glassfish.soteria.mechanisms.openid.domain.LogoutConfiguration;
 import org.glassfish.soteria.mechanisms.openid.domain.OpenIdConfiguration;
 import org.glassfish.soteria.mechanisms.openid.domain.OpenIdProviderData;
-
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.context.RequestScoped;
 import jakarta.enterprise.inject.Produces;
@@ -58,32 +62,41 @@ import jakarta.security.enterprise.authentication.mechanism.http.openid.PromptTy
  * @author Arjan Tijms
  */
 @ApplicationScoped
-public class ConfigurationController implements Serializable {
+public class ConfigurationController implements Serializable, OpenIdConfigurationProvider, OpenIdDefaultProviderIdConsumer {
 
     private static final long serialVersionUID = 1L;
 
     @Inject
     private ProviderMetadataController providerMetadataController;
 
+    @Inject
+    private OpenIdAuthenticationMechanismDefinitionRepository openIdAuthenticationMechanismRepository;
+
+    private Map<String, OpenIdConfiguration> configurations = new HashMap<>();
+
+    private String defaultProviderId;
+
     private static final String SPACE_SEPARATOR = " ";
 
-    private volatile transient LastBuiltConfig lastBuiltConfig;
-
-    @Produces
-    @RequestScoped
-    public OpenIdConfiguration produceConfiguration(OpenIdAuthenticationMechanismDefinition definition) {
-        if (lastBuiltConfig == null) {
-            lastBuiltConfig = new LastBuiltConfig(null, null);
+    @Override
+    public OpenIdConfiguration apply(String id) {
+        OpenIdConfiguration retValue;
+        if (id == null) {
+            id = defaultProviderId;
         }
-        OpenIdConfiguration cached = lastBuiltConfig.cachedConfiguration(definition);
-        if (cached != null) {
-            return cached;
+        if (configurations.containsKey(id)) {
+            retValue = configurations.get(id);
+        } else {
+            OpenIdAuthenticationMechanismDefinition definition = openIdAuthenticationMechanismRepository.apply(id);
+            retValue = buildConfig(definition);
+            configurations.put(id, retValue);
         }
+        return retValue;
+    }
 
-        OpenIdConfiguration config = buildConfig(definition);
-        lastBuiltConfig = new LastBuiltConfig(definition, config);
-
-        return config;
+    @Override
+    public void accept(String s) {
+        defaultProviderId = s;
     }
 
     /**
@@ -375,22 +388,4 @@ public class ConfigurationController implements Serializable {
 
         return errorMessages;
     }
-
-    static class LastBuiltConfig {
-        private final OpenIdAuthenticationMechanismDefinition definition;
-        private final OpenIdConfiguration configuration;
-
-        public LastBuiltConfig(OpenIdAuthenticationMechanismDefinition definition, OpenIdConfiguration configuration) {
-            this.definition = definition;
-            this.configuration = configuration;
-        }
-
-        OpenIdConfiguration cachedConfiguration(OpenIdAuthenticationMechanismDefinition definition) {
-            if (this.definition != null && this.definition.equals(definition)) {
-                return configuration;
-            }
-            return null;
-        }
-    }
-
 }

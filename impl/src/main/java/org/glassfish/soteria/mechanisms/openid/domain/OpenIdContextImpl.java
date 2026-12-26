@@ -52,6 +52,7 @@ public class OpenIdContextImpl implements OpenIdContext {
     private RefreshToken refreshToken;
     private Long expiresIn;
     private JsonObject claims;
+    private String providerId;
 
     @Inject
     private UserInfoController userInfoController;
@@ -59,8 +60,6 @@ public class OpenIdContextImpl implements OpenIdContext {
     @Inject
     private OpenIdConfiguration configuration;
 
-    @Inject
-    private AuthenticationController authenticationController;
 
     @Override
     public String getSubject() {
@@ -139,5 +138,13 @@ public class OpenIdContextImpl implements OpenIdContext {
                                           HttpServletResponse response,
                                           String key) {
         return HttpStorageController.getInstance(configuration, request, response).get(key);
+    }
+
+    public String getProviderId() {
+        return providerId;
+    }
+
+    public void setProviderId(String providerId) {
+        this.providerId = providerId;
     }
 }

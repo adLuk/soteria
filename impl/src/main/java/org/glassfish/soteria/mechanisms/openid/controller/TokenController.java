@@ -23,6 +23,7 @@ import static java.util.Collections.emptyMap;
 import java.io.StringReader;
 import java.util.Map;
 
+import org.glassfish.soteria.mechanisms.openid.OpenIdConfigurationProvider;
 import org.glassfish.soteria.mechanisms.openid.domain.AccessTokenImpl;
 import org.glassfish.soteria.mechanisms.openid.domain.IdentityTokenImpl;
 import org.glassfish.soteria.mechanisms.openid.domain.OpenIdConfiguration;
@@ -62,10 +63,10 @@ public class TokenController {
     private NonceController nonceController;
 
     @Inject
-    private OpenIdConfiguration configuration;
+    private JWTValidator validator;
 
     @Inject
-    private JWTValidator validator;
+    private OpenIdConfigurationProvider configurationProvider;
 
     /**
      * (4) A Client makes a token request to the token endpoint and the OpenId
@@ -75,7 +76,7 @@ public class TokenController {
      * @return a {@code TokenResponse} object containing the status code and a JSON object
      * representation of the OpenID Connect token response from the Token endpoint.
      */
-    public TokensResponse getTokens(HttpServletRequest request) {
+    public TokensResponse getTokens(HttpServletRequest request,OpenIdConfiguration configuration) {
         /*
          * one-time authorization code that RP exchange for an Access / Id token
          */
@@ -118,7 +119,7 @@ public class TokenController {
      * @param httpContext
      * @return JWT Claims
      */
-    public JWTClaimsSet validateIdToken(IdentityTokenImpl idToken, HttpMessageContext httpContext) {
+    public JWTClaimsSet validateIdToken(IdentityTokenImpl idToken, HttpMessageContext httpContext,OpenIdConfiguration configuration) {
         JWTClaimsSet claimsSet;
         HttpServletRequest request = httpContext.getRequest();
         HttpServletResponse response = httpContext.getResponse();
@@ -151,7 +152,8 @@ public class TokenController {
      * @param newIdToken
      * @return JWT Claims
      */
-    public JWTClaimsSet validateRefreshedIdToken(IdentityToken previousIdToken, IdentityTokenImpl newIdToken) {
+    public JWTClaimsSet validateRefreshedIdToken(IdentityToken previousIdToken, IdentityTokenImpl newIdToken, String providerId) {
+        OpenIdConfiguration configuration = configurationProvider.apply(providerId);
         return validator.validateBearerToken(
                 newIdToken.getTokenJWT(),
                 new RefreshedIdTokenClaimsSetVerifier(previousIdToken, configuration));
@@ -165,9 +167,9 @@ public class TokenController {
      * @param idTokenClaims
      * @return JWT Claims
      */
-    public Map<String, Object> validateAccessToken(AccessTokenImpl accessToken, Algorithm idTokenAlgorithm, Map<String, Object> idTokenClaims) {
+    public Map<String, Object> validateAccessToken(AccessTokenImpl accessToken, Algorithm idTokenAlgorithm, Map<String, Object> idTokenClaims, String providerId) {
         Map<String, Object> claims = emptyMap();
-
+        OpenIdConfiguration configuration = configurationProvider.apply(providerId);
         AccessTokenClaimsSetVerifier jwtVerifier = new AccessTokenClaimsSetVerifier(
                 accessToken,
                 idTokenAlgorithm,
@@ -188,7 +190,8 @@ public class TokenController {
      * @return a {@code TokenResponse} object containing the status code and a JSON object
      * representation of the OpenID Connect token response from the Token endpoint.
      */
-    public TokensResponse refreshTokens(RefreshToken refreshToken) {
+    public TokensResponse refreshTokens(RefreshToken refreshToken, String providerId) {
+        OpenIdConfiguration configuration = configurationProvider.apply(providerId);
         Form form = new Form()
                 .param(OpenIdConstant.CLIENT_ID, configuration.getClientId())
                 .param(OpenIdConstant.CLIENT_SECRET, new String(configuration.getClientSecret()))

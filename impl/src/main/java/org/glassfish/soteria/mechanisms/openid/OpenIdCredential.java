@@ -77,5 +77,4 @@ public class OpenIdCredential implements Credential {
     public HttpMessageContext getHttpContext() {
         return httpContext;
     }
-
 }

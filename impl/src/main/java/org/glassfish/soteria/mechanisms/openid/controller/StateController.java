@@ -19,10 +19,8 @@ package org.glassfish.soteria.mechanisms.openid.controller;
 
 
 import jakarta.enterprise.context.ApplicationScoped;
-import jakarta.inject.Inject;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-
 import org.glassfish.soteria.mechanisms.openid.OpenIdState;
 import org.glassfish.soteria.mechanisms.openid.domain.OpenIdConfiguration;
 import org.glassfish.soteria.servlet.HttpStorageController;
@@ -41,9 +39,6 @@ public class StateController {
 
     private static final String STATE_KEY = "oidc.state";
 
-    @Inject
-    private OpenIdConfiguration configuration;
-
     public void store(
             OpenIdState state,
             OpenIdConfiguration configuration,
@@ -57,7 +52,7 @@ public class StateController {
 
     public Optional<OpenIdState> get(
             HttpServletRequest request,
-            HttpServletResponse response) {
+            HttpServletResponse response, OpenIdConfiguration configuration) {
 
         return HttpStorageController.getInstance(configuration, request, response)
                 .getAsString(STATE_KEY)
@@ -67,7 +62,7 @@ public class StateController {
 
     public void remove(
             HttpServletRequest request,
-            HttpServletResponse response) {
+            HttpServletResponse response, OpenIdConfiguration configuration) {
 
         HttpStorageController.getInstance(configuration, request, response)
                 .remove(STATE_KEY);

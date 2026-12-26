@@ -43,14 +43,15 @@ import static org.glassfish.soteria.utils.Utils.isOneOf;
 
 import java.io.IOException;
 import java.io.Serializable;
-import java.io.StringReader;
+import java.security.Principal;
 import java.util.Optional;
 import java.util.logging.Logger;
-
 import javax.security.auth.callback.Callback;
 import javax.security.auth.callback.UnsupportedCallbackException;
 
+import org.glassfish.soteria.mechanisms.openid.OpenIdConfigurationProvider;
 import org.glassfish.soteria.mechanisms.openid.OpenIdCredential;
+import org.glassfish.soteria.mechanisms.openid.OpenIdProviderIdExtractor;
 import org.glassfish.soteria.mechanisms.openid.OpenIdState;
 import org.glassfish.soteria.mechanisms.openid.controller.AuthenticationController;
 import org.glassfish.soteria.mechanisms.openid.controller.StateController;
@@ -63,7 +64,6 @@ import org.glassfish.soteria.mechanisms.openid.domain.RefreshTokenImpl;
 import org.glassfish.soteria.servlet.HttpServletRequestDelegator;
 import org.glassfish.soteria.servlet.HttpStorageController;
 import org.glassfish.soteria.servlet.RequestData;
-
 import jakarta.annotation.PostConstruct;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.inject.Instance;
@@ -130,7 +130,10 @@ public class OpenIdAuthenticationMechanism implements HttpAuthenticationMechanis
     private static final String SESSION_LOCK_NAME = OpenIdAuthenticationMechanism.class.getName();
 
     @Inject
-    private OpenIdConfiguration configuration;
+    private OpenIdConfigurationProvider configurationProvider;
+
+    @Inject
+    private OpenIdProviderIdExtractor openIdProviderIdExtractor;
 
     @Inject
     private OpenIdContextImpl context;
@@ -169,7 +172,6 @@ public class OpenIdAuthenticationMechanism implements HttpAuthenticationMechanis
     public AuthenticationStatus validateRequest(HttpServletRequest request, HttpServletResponse response, HttpMessageContext httpContext) throws AuthenticationException {
         if (isNull(request.getUserPrincipal())) {
             LOGGER.fine("UserPrincipal is not set, authenticate user using OpenId Connect protocol.");
-
             // User is not authenticated
             // Perform steps (1) to (6)
             return authenticate(request, response, httpContext);
@@ -193,6 +195,8 @@ public class OpenIdAuthenticationMechanism implements HttpAuthenticationMechanis
         // 1. Check for refreshing token
         boolean accessTokenExpired = context.getAccessToken().isExpired();
         boolean identityTokenExpired = context.getIdentityToken().isExpired();
+        String providerId = context.getProviderId();
+        OpenIdConfiguration configuration = configurationProvider.apply(providerId);
 
         if ((accessTokenExpired || identityTokenExpired) && configuration.isTokenAutoRefresh()) {
             if (accessTokenExpired) {
@@ -201,7 +205,7 @@ public class OpenIdAuthenticationMechanism implements HttpAuthenticationMechanis
             if (identityTokenExpired) {
                 LOGGER.fine("Identity Token is expired. Request new Identity Token with Refresh Token.");
             }
-            return this.reAuthenticate(httpContext);
+            return this.reAuthenticate(httpContext, configuration, providerId);
         }
 
         // 2. Check for logging out
@@ -215,7 +219,7 @@ public class OpenIdAuthenticationMechanism implements HttpAuthenticationMechanis
         }
 
         if ((logout.isAccessTokenExpiry() && accessTokenExpired) || (logout.isIdentityTokenExpiry() && identityTokenExpired)) {
-            logout(request, response);
+            logout(request, response, configuration, providerId);
             return SEND_FAILURE;
         }
 
@@ -225,7 +229,9 @@ public class OpenIdAuthenticationMechanism implements HttpAuthenticationMechanis
 
     @Override
     public void cleanSubject(HttpServletRequest request, HttpServletResponse response, HttpMessageContext httpMessageContext) {
-        logout(request, response);
+        String providerId = context.getProviderId();
+        OpenIdConfiguration configuration = configurationProvider.apply(providerId);
+        logout(request, response, configuration, providerId);
     }
 
     private AuthenticationStatus authenticate(HttpServletRequest request, HttpServletResponse response, HttpMessageContext httpContext) {
@@ -233,42 +239,46 @@ public class OpenIdAuthenticationMechanism implements HttpAuthenticationMechanis
 
         if (receivedState.isEmpty() && httpContext.isProtected() && isNull(request.getUserPrincipal())) {
             // (1) The End-User is not authenticated.
-            return authenticationController.authenticateUser(request, response);
+            String providerId = openIdProviderIdExtractor.apply(request);
+            return authenticationController.authenticateUser(request, response, providerId);
         }
-        
+
         // Precondition: request must be GET
         if (!"GET".equalsIgnoreCase(request.getMethod())) {
             return httpContext.doNothing();
         }
-        
+
         // Precondition: "code" request parameter must be present.
         if (request.getParameter(CODE) == null) {
             return httpContext.doNothing();
         }
 
         if (receivedState.isPresent()) {
+            OpenIdState openIdState = receivedState.get();
+            OpenIdConfiguration configuration = configurationProvider.apply(openIdState.getProviderName());
+
             String callbackUrl = configuration.buildRedirectURI(request);
-            String orginalUrl = getOriginalUrl(request, response);
+            String orginalUrl = getOriginalUrl(request, response, configuration);
             String requestUrl = request.getRequestURL().toString();
 
             if (configuration.isRedirectToOriginalResource()) {
                 if (!isOneOf(requestUrl, orginalUrl, callbackUrl)) {
                     LOGGER.log(INFO,
-                        "OpenID request URL {0} not matched with either callback {1} or original URL {2}",
-                        new Object[]{requestUrl, callbackUrl, orginalUrl});
+                            "OpenID request URL {0} not matched with either callback {1} or original URL {2}",
+                            new Object[]{requestUrl, callbackUrl, orginalUrl});
                     return httpContext.notifyContainerAboutLogin(NOT_VALIDATED_RESULT);
                 }
             } else {
                 if (!isOneOf(requestUrl, callbackUrl)) {
                     LOGGER.log(INFO,
-                        "OpenID request URL {0} not matched with callback URL {1}",
-                        new Object[]{requestUrl, callbackUrl, orginalUrl});
+                            "OpenID request URL {0} not matched with callback URL {1}",
+                            new Object[]{requestUrl, callbackUrl, orginalUrl});
                     return httpContext.notifyContainerAboutLogin(NOT_VALIDATED_RESULT);
                 }
             }
 
-            Optional<OpenIdState> expectedState = stateController.get(request, response);
-            if (!expectedState.isPresent()) {
+            Optional<OpenIdState> expectedState = stateController.get(request, response, configuration);
+            if (expectedState.isEmpty()) {
                 LOGGER.fine("Expected state not found");
                 return httpContext.notifyContainerAboutLogin(NOT_VALIDATED_RESULT);
             }
@@ -279,21 +289,21 @@ public class OpenIdAuthenticationMechanism implements HttpAuthenticationMechanis
             }
 
             // (3) Successful Authentication Response : redirect_uri?code=abc&state=123
-            if (configuration.isRedirectToOriginalResource() && !isOnOriginalURL(request, response)) {
-                return httpContext.redirect(getOriginalRedirectUrl(request, response));
+            if (configuration.isRedirectToOriginalResource() && !isOnOriginalURL(request, response, configuration)) {
+                return httpContext.redirect(getOriginalRedirectUrl(request, response, configuration));
             }
 
             // (3b) original_uri?code=abc&state=123 or redirect_uri?code=abc&state=123
-            return validateAuthorizationCode(httpContext);
+            return validateAuthorizationCode(httpContext, configuration, openIdState.getProviderName());
         }
 
         return httpContext.doNothing();
     }
 
-    private boolean isOnOriginalURL(HttpServletRequest request, HttpServletResponse response) {
+    private boolean isOnOriginalURL(HttpServletRequest request, HttpServletResponse response, OpenIdConfiguration configuration) {
         Optional<String> optionalOrginalUrl =
-            HttpStorageController.getInstance(configuration, request, response)
-                                 .getAsString(ORIGINAL_REQUEST);
+                HttpStorageController.getInstance(configuration, request, response)
+                        .getAsString(ORIGINAL_REQUEST);
 
         if (optionalOrginalUrl.isEmpty()) {
             // If no original url, return true so we don't redirect.
@@ -309,15 +319,15 @@ public class OpenIdAuthenticationMechanism implements HttpAuthenticationMechanis
         return request.getRequestURL().toString().equals(originalUrl);
     }
 
-    private String getOriginalRedirectUrl(HttpServletRequest request, HttpServletResponse response) {
-        return getOriginalUrl(request, response) + "?" + request.getQueryString();
+    private String getOriginalRedirectUrl(HttpServletRequest request, HttpServletResponse response, OpenIdConfiguration configuration) {
+        return getOriginalUrl(request, response, configuration) + "?" + request.getQueryString();
     }
 
-    private String getOriginalUrl(HttpServletRequest request, HttpServletResponse response) {
+    private String getOriginalUrl(HttpServletRequest request, HttpServletResponse response, OpenIdConfiguration configuration) {
         String originalUrl =
                 HttpStorageController.getInstance(configuration, request, response)
-                                     .getAsString(ORIGINAL_REQUEST)
-                                     .get(); // checked before
+                        .getAsString(ORIGINAL_REQUEST)
+                        .get(); // checked before
 
         if (originalUrl.contains("?")) {
             originalUrl = originalUrl.substring(0, originalUrl.indexOf('?'));
@@ -326,11 +336,11 @@ public class OpenIdAuthenticationMechanism implements HttpAuthenticationMechanis
         return originalUrl;
     }
 
-    private RequestData getRequestData(HttpServletRequest request, HttpServletResponse response) {
+    private RequestData getRequestData(HttpServletRequest request, HttpServletResponse response, OpenIdConfiguration configuration) {
         String requestJson =
                 HttpStorageController.getInstance(configuration, request, response)
-                                     .getAsString(ORIGINAL_REQUEST_DATA_JSON)
-                                     .get();
+                        .getAsString(ORIGINAL_REQUEST_DATA_JSON)
+                        .get();
 
         return RequestData.of(requestJson);
     }
@@ -340,11 +350,12 @@ public class OpenIdAuthenticationMechanism implements HttpAuthenticationMechanis
      * Authorization Code Flow must be validated and exchanged for an ID Token,
      * an Access Token and optionally a Refresh Token directly.
      *
-     * @param httpContext the {@link HttpMessageContext} to validate
-     *                    authorization code from
+     * @param httpContext   the {@link HttpMessageContext} to validate
+     *                      authorization code from
+     * @param configuration
      * @return the authentication status.
      */
-    private AuthenticationStatus validateAuthorizationCode(HttpMessageContext httpContext) {
+    private AuthenticationStatus validateAuthorizationCode(HttpMessageContext httpContext, OpenIdConfiguration configuration, String providerId) {
         HttpServletRequest request = httpContext.getRequest();
         HttpServletResponse response = httpContext.getResponse();
         String error = request.getParameter(ERROR_PARAM);
@@ -356,15 +367,15 @@ public class OpenIdAuthenticationMechanism implements HttpAuthenticationMechanis
             return httpContext.notifyContainerAboutLogin(INVALID_RESULT);
         }
 
-        stateController.remove(request, response);
+        stateController.remove(request, response, configuration);
 
         LOGGER.finer("Authorization Code received, now fetching Access token & Id token");
 
-        TokensResponse tokensResponse = tokenController.getTokens(request);
+        TokensResponse tokensResponse = tokenController.getTokens(request, configuration);
         JsonObject tokensObject = tokensResponse.getTokensObject();
         if (tokensResponse.getStatus() == OK.getStatusCode()) {
             // Successful Token Response
-            updateContext(tokensObject);
+            updateContext(tokensObject, providerId);
             OpenIdCredential credential = new OpenIdCredential(tokensObject, httpContext, configuration.getTokenMinValidity());
             CredentialValidationResult validationResult = identityStoreHandler.validate(credential);
 
@@ -373,7 +384,7 @@ public class OpenIdAuthenticationMechanism implements HttpAuthenticationMechanis
 
             if (configuration.isRedirectToOriginalResource()) {
                 // Restore request manually (if @LoginToContinue used, this would be done by its interceptor)
-                httpContext.withRequest(new HttpServletRequestDelegator(request, getRequestData(request, response)));
+                httpContext.withRequest(new HttpServletRequestDelegator(request, getRequestData(request, response, configuration)));
             }
 
             return httpContext.notifyContainerAboutLogin(validationResult);
@@ -381,16 +392,16 @@ public class OpenIdAuthenticationMechanism implements HttpAuthenticationMechanis
 
         // Token Request is invalid or unauthorized
         LOGGER.log(WARNING,
-            "Error occurred in validating Authorization Code : {0} caused by {1}",
-            new Object[] {
-                tokensObject.getString(ERROR_PARAM, "Unknown Error"),
-                tokensObject.getString(ERROR_DESCRIPTION_PARAM, "Unknown") });
+                "Error occurred in validating Authorization Code : {0} caused by {1}",
+                new Object[]{
+                        tokensObject.getString(ERROR_PARAM, "Unknown Error"),
+                        tokensObject.getString(ERROR_DESCRIPTION_PARAM, "Unknown")});
 
         return httpContext.notifyContainerAboutLogin(INVALID_RESULT);
 
     }
 
-    private AuthenticationStatus reAuthenticate(HttpMessageContext httpContext) throws AuthenticationException {
+    private AuthenticationStatus reAuthenticate(HttpMessageContext httpContext, OpenIdConfiguration configuration, String providerId) throws AuthenticationException {
         HttpServletRequest request = httpContext.getRequest();
         HttpServletResponse response = httpContext.getResponse();
         synchronized (getSessionLock(httpContext.getRequest())) {
@@ -406,12 +417,12 @@ public class OpenIdAuthenticationMechanism implements HttpAuthenticationMechanis
                 }
 
                 AuthenticationStatus refreshStatus = context.getRefreshToken()
-                        .map(rt -> this.refreshTokens(httpContext, rt))
+                        .map(rt -> this.refreshTokens(httpContext, rt, configuration.getTokenMinValidity(), providerId))
                         .orElse(SEND_FAILURE);
 
                 if (refreshStatus != SUCCESS) {
                     LOGGER.log(FINE, "Failed to refresh token (Refresh Token might be invalid).");
-                    logout(request, response);
+                    logout(request, response, configuration, providerId);
                 }
                 return refreshStatus;
             }
@@ -420,14 +431,14 @@ public class OpenIdAuthenticationMechanism implements HttpAuthenticationMechanis
         return SUCCESS;
     }
 
-    private AuthenticationStatus refreshTokens(HttpMessageContext httpContext, RefreshToken refreshToken) {
-        TokensResponse response = tokenController.refreshTokens(refreshToken);
+    private AuthenticationStatus refreshTokens(HttpMessageContext httpContext, RefreshToken refreshToken, int tokenValidityInMin, String providerId) {
+        TokensResponse response = tokenController.refreshTokens(refreshToken, providerId);
         JsonObject tokensObject = response.getTokensObject();
 
         if (response.getStatus() == OK.getStatusCode()) {
             // Successful Token Response
-            updateContext(tokensObject);
-            OpenIdCredential credential = new OpenIdCredential(tokensObject, httpContext, configuration.getTokenMinValidity());
+            updateContext(tokensObject, providerId);
+            OpenIdCredential credential = new OpenIdCredential(tokensObject, httpContext, tokenValidityInMin);
             CredentialValidationResult validationResult = identityStoreHandler.validate(credential);
 
             // Do not register session, as this will invalidate the currently active session (destroys session beans and removes attributes set in session)!
@@ -444,7 +455,7 @@ public class OpenIdAuthenticationMechanism implements HttpAuthenticationMechanis
 
     }
 
-    private void logout(HttpServletRequest request, HttpServletResponse response) {
+    private void logout(HttpServletRequest request, HttpServletResponse response, OpenIdConfiguration configuration, String providerId) {
         LogoutConfiguration logout = configuration.getLogoutConfiguration();
 
         if (logout == null) {
@@ -464,10 +475,10 @@ public class OpenIdAuthenticationMechanism implements HttpAuthenticationMechanis
          */
         if (logout.isNotifyProvider() && !isEmpty(configuration.getProviderMetadata().getEndSessionEndpoint())) {
             UriBuilder logoutURI =
-                UriBuilder.fromUri(configuration.getProviderMetadata().getEndSessionEndpoint())
-                          .queryParam(
-                              ID_TOKEN_HINT,
-                              context.getIdentityToken().getToken());
+                    UriBuilder.fromUri(configuration.getProviderMetadata().getEndSessionEndpoint())
+                            .queryParam(
+                                    ID_TOKEN_HINT,
+                                    context.getIdentityToken().getToken());
 
             if (!isEmpty(logout.getRedirectURI())) {
                 // User Agent redirected to POST_LOGOUT_REDIRECT_URI after a logout operation performed in OP.
@@ -479,7 +490,7 @@ public class OpenIdAuthenticationMechanism implements HttpAuthenticationMechanis
             redirect(response, logout.buildRedirectURI(request));
         } else {
             // Redirect user to OpenID connect provider for re-authentication
-            authenticationController.authenticateUser(request, response);
+            authenticationController.authenticateUser(request, response, providerId);
         }
     }
 
@@ -491,7 +502,7 @@ public class OpenIdAuthenticationMechanism implements HttpAuthenticationMechanis
         }
     }
 
-    private void updateContext(JsonObject tokensObject) {
+    private void updateContext(JsonObject tokensObject, String providerId) {
         context.setTokenType(tokensObject.getString(TOKEN_TYPE, null));
 
         String refreshToken = tokensObject.getString(REFRESH_TOKEN, null);
@@ -502,6 +513,7 @@ public class OpenIdAuthenticationMechanism implements HttpAuthenticationMechanis
         if (nonNull(expiresIn)) {
             context.setExpiresIn(expiresIn.longValue());
         }
+        context.setProviderId(providerId);
     }
 
     private Object getSessionLock(HttpServletRequest request) {
