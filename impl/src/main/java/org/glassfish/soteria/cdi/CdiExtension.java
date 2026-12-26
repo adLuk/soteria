@@ -19,32 +19,10 @@ package org.glassfish.soteria.cdi;
 
 import jakarta.annotation.security.RolesAllowed;
 import jakarta.enterprise.context.ApplicationScoped;
-import jakarta.enterprise.context.Dependent;
 import jakarta.enterprise.event.Observes;
 import jakarta.enterprise.inject.spi.*;
-import jakarta.security.enterprise.authentication.mechanism.http.AutoApplySession;
-import jakarta.security.enterprise.authentication.mechanism.http.BasicAuthenticationMechanismDefinition;
-import jakarta.security.enterprise.authentication.mechanism.http.CustomFormAuthenticationMechanismDefinition;
-import jakarta.security.enterprise.authentication.mechanism.http.FormAuthenticationMechanismDefinition;
-import jakarta.security.enterprise.authentication.mechanism.http.HttpAuthenticationMechanism;
-import jakarta.security.enterprise.authentication.mechanism.http.HttpAuthenticationMechanismHandler;
-import jakarta.security.enterprise.authentication.mechanism.http.JwtAuthenticationMechanismDefinition;
-import jakarta.security.enterprise.authentication.mechanism.http.LoginToContinue;
-import jakarta.security.enterprise.authentication.mechanism.http.OpenIdAuthenticationMechanismDefinition;
-import jakarta.security.enterprise.authentication.mechanism.http.RememberMe;
-import jakarta.security.enterprise.identitystore.DatabaseIdentityStoreDefinition;
-import jakarta.security.enterprise.identitystore.IdentityStore;
-import jakarta.security.enterprise.identitystore.IdentityStoreHandler;
-import jakarta.security.enterprise.identitystore.InMemoryIdentityStoreDefinition;
-import jakarta.security.enterprise.identitystore.LdapIdentityStoreDefinition;
-
-import java.lang.annotation.Annotation;
-import java.time.Duration;
-import java.util.*;
-import java.util.logging.Level;
-import java.util.logging.Logger;
-import java.util.stream.Stream;
-
+import jakarta.security.enterprise.authentication.mechanism.http.*;
+import jakarta.security.enterprise.identitystore.*;
 import org.glassfish.soteria.SecurityContextImpl;
 import org.glassfish.soteria.SoteriaServiceProviders;
 import org.glassfish.soteria.authorization.spi.MultiOpenIdAuthenticationMechanismDefinition;
@@ -57,33 +35,25 @@ import org.glassfish.soteria.identitystores.JWTIdentityStore;
 import org.glassfish.soteria.identitystores.LdapIdentityStore;
 import org.glassfish.soteria.identitystores.hash.Pbkdf2PasswordHashImpl;
 import org.glassfish.soteria.identitystores.jwt.JWTConfiguration;
-import org.glassfish.soteria.mechanisms.BasicAuthenticationMechanism;
-import org.glassfish.soteria.mechanisms.CustomFormAuthenticationMechanism;
-import org.glassfish.soteria.mechanisms.DefaultHttpAuthenticationMechanismHandler;
-import org.glassfish.soteria.mechanisms.FormAuthenticationMechanism;
-import org.glassfish.soteria.mechanisms.JWTAuthenticationMechanism;
-import org.glassfish.soteria.mechanisms.OpenIdAuthenticationMechanism;
+import org.glassfish.soteria.mechanisms.*;
 import org.glassfish.soteria.mechanisms.openid.OpenIdIdentityStore;
 import org.glassfish.soteria.mechanisms.openid.config.InMemoryOpenIdAuthenticationMechanismDefinitionRepository;
 import org.glassfish.soteria.mechanisms.openid.config.OpenIdAuthenticationMechanismDefinitionConsumer;
 import org.glassfish.soteria.mechanisms.openid.config.OpenIdAuthenticationMechanismDefinitionRepository;
 import org.glassfish.soteria.mechanisms.openid.config.OpenIdDefaultProviderIdConsumer;
-import org.glassfish.soteria.mechanisms.openid.controller.AuthenticationController;
-import org.glassfish.soteria.mechanisms.openid.controller.ConfigurationController;
-import org.glassfish.soteria.mechanisms.openid.controller.JWTValidator;
-import org.glassfish.soteria.mechanisms.openid.controller.NonceController;
-import org.glassfish.soteria.mechanisms.openid.controller.ProviderMetadataController;
-import org.glassfish.soteria.mechanisms.openid.controller.StateController;
-import org.glassfish.soteria.mechanisms.openid.controller.TokenController;
-import org.glassfish.soteria.mechanisms.openid.controller.UserInfoController;
+import org.glassfish.soteria.mechanisms.openid.controller.*;
 import org.glassfish.soteria.mechanisms.openid.domain.OpenIdContextImpl;
+
+import java.lang.annotation.Annotation;
+import java.time.Duration;
+import java.util.*;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+import java.util.stream.Stream;
 
 import static java.util.Collections.addAll;
 import static java.util.stream.Collectors.joining;
-import static org.glassfish.soteria.cdi.CdiUtils.addAnnotatedTypes;
-import static org.glassfish.soteria.cdi.CdiUtils.createQualifierAnnotationInstances;
-import static org.glassfish.soteria.cdi.CdiUtils.getAnnotation;
-import static org.glassfish.soteria.cdi.CdiUtils.getBeanReference;
+import static org.glassfish.soteria.cdi.CdiUtils.*;
 
 public class CdiExtension implements Extension {
 
@@ -234,9 +204,7 @@ public class CdiExtension implements Extension {
                 });
 
         getAnnotation(beanManager, event.getAnnotated(), BasicAuthenticationMechanismDefinition.class)
-                .ifPresent(basicAuthenticationMechanismDefinition -> {
-                    createBasicAuthenticationMechanismBean(basicAuthenticationMechanismDefinition, beanClass);
-                });
+                .ifPresent(basicAuthenticationMechanismDefinition -> createBasicAuthenticationMechanismBean(basicAuthenticationMechanismDefinition, beanClass));
 
 
         // FormAuthenticationMechanism
@@ -249,9 +217,7 @@ public class CdiExtension implements Extension {
                 });
 
         getAnnotation(beanManager, event.getAnnotated(), FormAuthenticationMechanismDefinition.class)
-                .ifPresent(formAuthenticationMechanismDefinition -> {
-                    createFormAuthenticationMechanismBean(formAuthenticationMechanismDefinition, beanClass);
-                });
+                .ifPresent(formAuthenticationMechanismDefinition -> createFormAuthenticationMechanismBean(formAuthenticationMechanismDefinition, beanClass));
 
 
         // CustomFormAuthenticationMechanism
@@ -264,9 +230,7 @@ public class CdiExtension implements Extension {
                 });
 
         getAnnotation(beanManager, event.getAnnotated(), CustomFormAuthenticationMechanismDefinition.class)
-                .ifPresent(customFormAuthenticationMechanismDefinition -> {
-                    createCustomFormAuthenticationMechanismBean(customFormAuthenticationMechanismDefinition, beanClass);
-                });
+                .ifPresent(customFormAuthenticationMechanismDefinition -> createCustomFormAuthenticationMechanismBean(customFormAuthenticationMechanismDefinition, beanClass));
 
 
         // JwtAuthenticationMechanism
@@ -279,9 +243,7 @@ public class CdiExtension implements Extension {
                 });
 
         getAnnotation(beanManager, event.getAnnotated(), JwtAuthenticationMechanismDefinition.class)
-                .ifPresent(jwtAuthenticationMechanismDefinition -> {
-                    createJwtFormAuthenticationMechanismBean(jwtAuthenticationMechanismDefinition, beanClass);
-                });
+                .ifPresent(jwtAuthenticationMechanismDefinition -> createJwtFormAuthenticationMechanismBean(jwtAuthenticationMechanismDefinition, beanClass));
 
 
         // OpenIdAuthenticationMechanism
@@ -418,10 +380,6 @@ public class CdiExtension implements Extension {
 
     }
 
-    private void createOpenIdAuthenticationMechanismBean(OpenIdAuthenticationMechanismDefinition openIdAuthenticationMechanismDefinition, Class<?> beanClass) {
-
-    }
-
     private JWTConfiguration getJWTConfiguration(JwtAuthenticationMechanismDefinition mechanismDefinition) {
         // TODO: NO EXPRESSION LANGUAGE YET
         return new JWTConfiguration(
@@ -524,7 +482,7 @@ public class CdiExtension implements Extension {
         }
 
 
-        if (openIdAuthenticationMechanismDefinitions != null) {
+        if (openIdAuthenticationMechanismDefinitions != null && !openIdAuthenticationMechanismDefinitions.isEmpty()) {
             defaultConfigurationConsumer.forEach(consumer -> consumer.accept(defaultOIdcProvider));
             configurationConsumer.forEach(consumer -> consumer.accept(openIdAuthenticationMechanismDefinitions));
             logActivatedAuthenticationMechanism(OpenIdAuthenticationMechanismDefinition.class, OpenIdAuthenticationMechanismDefinitionRepository.class);
@@ -547,7 +505,7 @@ public class CdiExtension implements Extension {
                 afterBeanDiscovery.addBean(decorator.decorateBean(identityStoreBean, IdentityStore.class, beanManager));
             }
 
-            if(!httpAuthenticationMechanismFound){
+            if (!httpAuthenticationMechanismFound) {
                 CdiProducer<HttpAuthenticationMechanism> authenticationMechanismBean = new CdiProducer<HttpAuthenticationMechanism>()
                         .scope(ApplicationScoped.class)
                         .types(HttpAuthenticationMechanism.class)
@@ -561,23 +519,10 @@ public class CdiExtension implements Extension {
             configurationConsumer.forEach(consumer -> consumer.accept(null));
         }
 
-//        for (Bean<?> bean : extraBeans) {
-//            afterBeanDiscovery.addBean(bean);
-//        }
-//
-//        if (extraBeans.isEmpty()) {
-//            // Publish empty definition to prevent injection errors. The helper components will not work, but
-//            // will not cause definition error. This is quite unlucky situation, but when definition is on an
-//            // alternative bean we don't know before this moment whether the bean is enabled or not.
-//
-//            // Probably can circumvent this using programmatic lookup or Instance injection
-//            afterBeanDiscovery.addBean()
-//                    .scope(Dependent.class)
-//                    .types(OpenIdAuthenticationMechanismDefinition.class)
-//                    .id("Null OpenId Definition")
-//                    .createWith(cc -> null);
-//        }
-//
+        for (Bean<?> bean : extraBeans) {
+            afterBeanDiscovery.addBean(bean);
+        }
+
         afterBeanDiscovery.addBean(
                 decorator.decorateBean(
                         new CdiProducer<IdentityStoreHandler>()
