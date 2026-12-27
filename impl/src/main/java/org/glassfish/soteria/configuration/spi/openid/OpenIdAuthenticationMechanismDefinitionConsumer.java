@@ -1,4 +1,4 @@
-package org.glassfish.soteria.mechanisms.openid.config;
+package org.glassfish.soteria.configuration.spi.openid;
 
 import jakarta.security.enterprise.authentication.mechanism.http.OpenIdAuthenticationMechanismDefinition;
 

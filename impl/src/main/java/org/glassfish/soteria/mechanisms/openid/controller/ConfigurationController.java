@@ -22,6 +22,7 @@ import static java.util.stream.Collectors.joining;
 import static org.glassfish.soteria.cdi.AnnotationELPProcessor.evalImmediate;
 import static org.glassfish.soteria.utils.Utils.isEmpty;
 
+import java.io.Serial;
 import java.io.Serializable;
 import java.net.MalformedURLException;
 import java.net.URL;
@@ -34,24 +35,21 @@ import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
-import jakarta.servlet.http.HttpServletRequest;
+import org.glassfish.soteria.configuration.spi.openid.impl.domain.OpenIdConfigurationDefinition;
+import org.glassfish.soteria.configuration.spi.openid.impl.domain.OpenIdProviderMetadataConfiguration;
 import org.glassfish.soteria.mechanisms.openid.OpenIdConfigurationProvider;
-import org.glassfish.soteria.mechanisms.openid.OpenIdProviderIdExtractor;
-import org.glassfish.soteria.mechanisms.openid.config.OpenIdAuthenticationMechanismDefinitionRepository;
-import org.glassfish.soteria.mechanisms.openid.config.OpenIdDefaultProviderIdConsumer;
+import org.glassfish.soteria.configuration.spi.openid.OpenIdAuthenticationMechanismDefinitionRepository;
+import org.glassfish.soteria.configuration.spi.openid.OpenIdDefaultProviderIdConsumer;
 import org.glassfish.soteria.mechanisms.openid.domain.ClaimsConfiguration;
 import org.glassfish.soteria.mechanisms.openid.domain.LogoutConfiguration;
 import org.glassfish.soteria.mechanisms.openid.domain.OpenIdConfiguration;
 import org.glassfish.soteria.mechanisms.openid.domain.OpenIdProviderData;
 import jakarta.enterprise.context.ApplicationScoped;
-import jakarta.enterprise.context.RequestScoped;
-import jakarta.enterprise.inject.Produces;
 import jakarta.inject.Inject;
 import jakarta.json.JsonObject;
 import jakarta.json.JsonString;
 import jakarta.security.enterprise.authentication.mechanism.http.OpenIdAuthenticationMechanismDefinition;
 import jakarta.security.enterprise.authentication.mechanism.http.openid.OpenIdConstant;
-import jakarta.security.enterprise.authentication.mechanism.http.openid.OpenIdProviderMetadata;
 import jakarta.security.enterprise.authentication.mechanism.http.openid.PromptType;
 
 /**
@@ -64,6 +62,7 @@ import jakarta.security.enterprise.authentication.mechanism.http.openid.PromptTy
 @ApplicationScoped
 public class ConfigurationController implements Serializable, OpenIdConfigurationProvider, OpenIdDefaultProviderIdConsumer {
 
+    @Serial
     private static final long serialVersionUID = 1L;
 
     @Inject
@@ -87,7 +86,7 @@ public class ConfigurationController implements Serializable, OpenIdConfiguratio
         if (configurations.containsKey(id)) {
             retValue = configurations.get(id);
         } else {
-            OpenIdAuthenticationMechanismDefinition definition = openIdAuthenticationMechanismRepository.apply(id);
+            OpenIdConfigurationDefinition definition = openIdAuthenticationMechanismRepository.apply(id);
             retValue = buildConfig(definition);
             configurations.put(id, retValue);
         }
@@ -108,7 +107,7 @@ public class ConfigurationController implements Serializable, OpenIdConfiguratio
      * @param definition
      * @return
      */
-    public OpenIdConfiguration buildConfig(OpenIdAuthenticationMechanismDefinition definition) {
+    public OpenIdConfiguration buildConfig(OpenIdConfigurationDefinition definition) {
         String providerURI;
         JsonObject providerDocument;
         String authorizationEndpoint;
@@ -119,34 +118,34 @@ public class ConfigurationController implements Serializable, OpenIdConfiguratio
         URL jwksURL;
         String issuer;
 
-        providerURI = evalImmediate(definition.providerURI());
-        OpenIdProviderMetadata providerMetadata = definition.providerMetadata();
+        providerURI = evalImmediate(definition.getProviderURI());
+        OpenIdProviderMetadataConfiguration providerMetadata = definition.getProviderMetadata();
         providerDocument = providerMetadataController.getDocument(providerURI);
 
-        if (isEmpty(providerMetadata.authorizationEndpoint()) && providerDocument.containsKey(OpenIdConstant.AUTHORIZATION_ENDPOINT)) {
+        if (isEmpty(providerMetadata.getAuthorizationEndpoint()) && providerDocument.containsKey(OpenIdConstant.AUTHORIZATION_ENDPOINT)) {
             authorizationEndpoint = evalImmediate(providerDocument.getString(OpenIdConstant.AUTHORIZATION_ENDPOINT));
         } else {
-            authorizationEndpoint = evalImmediate(providerMetadata.authorizationEndpoint());
+            authorizationEndpoint = evalImmediate(providerMetadata.getAuthorizationEndpoint());
         }
-        if (isEmpty(providerMetadata.tokenEndpoint()) && providerDocument.containsKey(OpenIdConstant.TOKEN_ENDPOINT)) {
+        if (isEmpty(providerMetadata.getTokenEndpoint()) && providerDocument.containsKey(OpenIdConstant.TOKEN_ENDPOINT)) {
             tokenEndpoint = evalImmediate(providerDocument.getString(OpenIdConstant.TOKEN_ENDPOINT));
         } else {
-            tokenEndpoint = evalImmediate(providerMetadata.tokenEndpoint());
+            tokenEndpoint = evalImmediate(providerMetadata.getTokenEndpoint());
         }
-        if (isEmpty(providerMetadata.userinfoEndpoint()) && providerDocument.containsKey(OpenIdConstant.USERINFO_ENDPOINT)) {
+        if (isEmpty(providerMetadata.getUserinfoEndpoint()) && providerDocument.containsKey(OpenIdConstant.USERINFO_ENDPOINT)) {
             userinfoEndpoint = evalImmediate(providerDocument.getString(OpenIdConstant.USERINFO_ENDPOINT));
         } else {
-            userinfoEndpoint = evalImmediate(providerMetadata.userinfoEndpoint());
+            userinfoEndpoint = evalImmediate(providerMetadata.getUserinfoEndpoint());
         }
-        if (isEmpty(providerMetadata.endSessionEndpoint()) && providerDocument.containsKey(OpenIdConstant.END_SESSION_ENDPOINT)) {
+        if (isEmpty(providerMetadata.getEndSessionEndpoint()) && providerDocument.containsKey(OpenIdConstant.END_SESSION_ENDPOINT)) {
             endSessionEndpoint = evalImmediate(providerDocument.getString(OpenIdConstant.END_SESSION_ENDPOINT));
         } else {
-            endSessionEndpoint = evalImmediate(providerMetadata.endSessionEndpoint());
+            endSessionEndpoint = evalImmediate(providerMetadata.getEndSessionEndpoint());
         }
-        if (isEmpty(providerMetadata.jwksURI()) && providerDocument.containsKey(OpenIdConstant.JWKS_URI)) {
+        if (isEmpty(providerMetadata.getJwksUri()) && providerDocument.containsKey(OpenIdConstant.JWKS_URI)) {
             jwksURI = evalImmediate(providerDocument.getString(OpenIdConstant.JWKS_URI));
         } else {
-            jwksURI = evalImmediate(providerMetadata.jwksURI());
+            jwksURI = evalImmediate(providerMetadata.getJwksUri());
         }
         try {
             jwksURL = new URL(jwksURI);
@@ -154,10 +153,10 @@ public class ConfigurationController implements Serializable, OpenIdConfiguratio
             throw new IllegalStateException("jwksURI is invalid", ex);
         }
 
-        if (isEmpty(providerMetadata.issuer()) && providerDocument.containsKey(OpenIdConstant.ISSUER)) {
+        if (isEmpty(providerMetadata.getIssuer()) && providerDocument.containsKey(OpenIdConstant.ISSUER)) {
             issuer = evalImmediate(providerDocument.getString(OpenIdConstant.ISSUER));
         } else {
-            issuer = evalImmediate(providerMetadata.issuer());
+            issuer = evalImmediate(providerMetadata.getIssuer());
         }
 
         List<String> supportedResponseTypes = null;
@@ -165,7 +164,7 @@ public class ConfigurationController implements Serializable, OpenIdConfiguratio
             supportedResponseTypes = providerDocument.getJsonArray(OpenIdConstant.RESPONSE_TYPES_SUPPORTED).getValuesAs(JsonString::getString);
         }
         if (isEmpty(supportedResponseTypes)) {
-            String value = evalImmediate(providerMetadata.responseTypeSupported());
+            String value = evalImmediate(providerMetadata.getResponseTypeSupported());
             supportedResponseTypes = Arrays.stream(value.split(","))
                     .map(String::trim)
                     .collect(Collectors.toList());
@@ -176,7 +175,7 @@ public class ConfigurationController implements Serializable, OpenIdConfiguratio
             supportedIdTokenSigningAlgorithms = providerDocument.getJsonArray(OpenIdConstant.ID_TOKEN_SIGNING_ALG_VALUES_SUPPORTED).getValuesAs(JsonString::getString);
         }
         if (isEmpty(supportedIdTokenSigningAlgorithms)) {
-            String value = evalImmediate(providerMetadata.idTokenSigningAlgorithmsSupported());
+            String value = evalImmediate(providerMetadata.getIdTokenSigningAlgorithmsSupported());
             supportedIdTokenSigningAlgorithms = Arrays.stream(value.split(","))
                     .map(String::trim)
                     .collect(Collectors.toList());
@@ -187,52 +186,52 @@ public class ConfigurationController implements Serializable, OpenIdConfiguratio
             supportedSubjectTypes = providerDocument.getJsonArray(OpenIdConstant.SUBJECT_TYPES_SUPPORTED).getValuesAs(JsonString::getString);
         }
         if (isEmpty(supportedSubjectTypes)) {
-            String value = evalImmediate(providerMetadata.subjectTypeSupported());
+            String value = evalImmediate(providerMetadata.getSubjectTypeSupported());
             supportedSubjectTypes = Arrays.stream(value.split(","))
                     .map(String::trim)
                     .collect(Collectors.toList());
         }
 
 
-        String clientId = evalImmediate(definition.clientId());
-        char[] clientSecret = evalImmediate(definition.clientSecret()).toCharArray();
-        String redirectURI = evalImmediate(definition.redirectURI());
+        String clientId = evalImmediate(definition.getClientId());
+        char[] clientSecret = evalImmediate(definition.getClientSecret()).toCharArray();
+        String redirectURI = evalImmediate(definition.getRedirectURI());
 
-        String scopes = String.join(SPACE_SEPARATOR, definition.scope());
-        scopes = evalImmediate(definition.scopeExpression(), scopes);
+        String scopes = String.join(SPACE_SEPARATOR, definition.getScopes());
+        scopes = evalImmediate(definition.getScopeExpression(), scopes);
         if (isEmpty(scopes)) {
             scopes = OpenIdConstant.OPENID_SCOPE;
         } else if (!scopes.contains(OpenIdConstant.OPENID_SCOPE)) {
             scopes = OpenIdConstant.OPENID_SCOPE + SPACE_SEPARATOR + scopes;
         }
 
-        String responseType = evalImmediate(definition.responseType());
+        String responseType = evalImmediate(definition.getResponseType());
         responseType
                 = Arrays.stream(responseType.trim().split(SPACE_SEPARATOR))
                 .map(String::toLowerCase)
                 .sorted()
                 .collect(joining(SPACE_SEPARATOR));
 
-        String responseMode = evalImmediate(definition.responseMode());
+        String responseMode = evalImmediate(definition.getResponseMode());
 
-        String display = definition.display().toString().toLowerCase();
-        display = evalImmediate(display);
+        String display = definition.getDisplay().toString().toLowerCase();
+        display = evalImmediate(definition.getDisplayExpression(), display);
 
-        String prompt = Arrays.stream(definition.prompt())
+        String prompt = Arrays.stream(definition.getPrompt())
                 .map(PromptType::toString)
                 .map(String::toLowerCase)
                 .collect(joining(SPACE_SEPARATOR));
-        prompt = evalImmediate(definition.promptExpression(), prompt);
+        prompt = evalImmediate(definition.getPromptExpression(), prompt);
 
         Map<String, String> extraParameters = new HashMap<>();
         String defaultPamatersExpressionValue = null;
-        defaultPamatersExpressionValue = evalImmediate(definition.extraParametersExpression(), defaultPamatersExpressionValue);
+        defaultPamatersExpressionValue = evalImmediate(definition.getExtraParamsExpression(), defaultPamatersExpressionValue);
         final String[] extraParametersArray;
 
         if (defaultPamatersExpressionValue != null && !defaultPamatersExpressionValue.isEmpty()) {
             extraParametersArray = defaultPamatersExpressionValue.split(",");
         } else {
-            extraParametersArray = definition.extraParameters();
+            extraParametersArray = definition.getExtraParams();
         }
 
         for (String extraParameter : extraParametersArray) {
@@ -242,23 +241,23 @@ public class ConfigurationController implements Serializable, OpenIdConfiguratio
             extraParameters.put(key, value);
         }
 
-        boolean nonce = evalImmediate(definition.useNonceExpression(), definition.useNonce());
-        boolean session = evalImmediate(definition.useSessionExpression(), definition.useSession());
-        boolean redirectToOriginalResource = evalImmediate(definition.redirectToOriginalResourceExpression(), definition.redirectToOriginalResource());
+        boolean nonce = evalImmediate(definition.getUseNonceExpression(), definition.isUseNonce());
+        boolean session = evalImmediate(definition.getUseSessionExpression(), definition.isUseSession());
+        boolean redirectToOriginalResource = evalImmediate(definition.getRedirectToOriginalResourceExpression(), definition.isRedirectToOriginalResource());
 
-        int jwksConnectTimeout = evalImmediate(definition.jwksConnectTimeoutExpression(), definition.jwksConnectTimeout());
-        int jwksReadTimeout = evalImmediate(definition.jwksReadTimeoutExpression(), definition.jwksReadTimeout());
+        int jwksConnectTimeout = evalImmediate(definition.getJwksConnectionTimeoutExpression(), definition.getJwksConnectionTimeout());
+        int jwksReadTimeout = evalImmediate(definition.getJwksReadTimeoutExpression(), definition.getJwksReadTimeout());
 
-        String callerNameClaim = evalImmediate(definition.claimsDefinition().callerNameClaim());
-        String callerGroupsClaim = evalImmediate(definition.claimsDefinition().callerGroupsClaim());
+        String callerNameClaim = evalImmediate(definition.getClaims().getCallerNameClaim());
+        String callerGroupsClaim = evalImmediate(definition.getClaims().getCallerGroupsClaim());
 
-        boolean notifyProvider = evalImmediate(definition.logout().notifyProviderExpression(), definition.logout().notifyProvider());
-        String logoutRedirectURI = evalImmediate(definition.logout().redirectURI());
-        boolean accessTokenExpiry = evalImmediate(definition.logout().accessTokenExpiryExpression(), definition.logout().accessTokenExpiry());
-        boolean identityTokenExpiry = evalImmediate(definition.logout().identityTokenExpiryExpression(), definition.logout().identityTokenExpiry());
+        boolean notifyProvider = evalImmediate(definition.getLogout().getNotifyProviderExpression(), definition.getLogout().isNotifyProvider());
+        String logoutRedirectURI = evalImmediate(definition.getLogout().getRedirectURI());
+        boolean accessTokenExpiry = evalImmediate(definition.getLogout().getAccessTokenExpiryExpression(), definition.getLogout().isAccessTokenExpiry());
+        boolean identityTokenExpiry = evalImmediate(definition.getLogout().getIdentityTokenExpiryExpression(), definition.getLogout().isIdentityTokenExpiry());
 
-        boolean tokenAutoRefresh = evalImmediate(definition.tokenAutoRefreshExpression(), definition.tokenAutoRefresh());
-        int tokenMinValidity = evalImmediate(definition.tokenMinValidityExpression(), definition.tokenMinValidity());
+        boolean tokenAutoRefresh = evalImmediate(definition.getTokenAutoRefreshExpression(), definition.isTokenAutoRefresh());
+        int tokenMinValidity = evalImmediate(definition.getTokenMinValidityExpression(), definition.getTokenMinValidity());
 
         OpenIdConfiguration configuration = new OpenIdConfiguration()
                 .setProviderMetadata(

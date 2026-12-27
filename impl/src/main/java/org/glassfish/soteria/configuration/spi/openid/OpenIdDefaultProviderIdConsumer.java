@@ -1,4 +1,4 @@
-package org.glassfish.soteria.mechanisms.openid.config;
+package org.glassfish.soteria.configuration.spi.openid;
 
 import java.util.function.Consumer;
 

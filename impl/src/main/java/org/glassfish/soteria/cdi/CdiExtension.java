@@ -28,6 +28,8 @@ import org.glassfish.soteria.SoteriaServiceProviders;
 import org.glassfish.soteria.authorization.spi.MultiOpenIdAuthenticationMechanismDefinition;
 import org.glassfish.soteria.authorization.spi.NamedOpenIdDefinition;
 import org.glassfish.soteria.authorization.spi.OidcIdentityStore;
+import org.glassfish.soteria.configuration.spi.openid.OpenIdAuthenticationMechanismDefinitionMapper;
+import org.glassfish.soteria.configuration.spi.openid.impl.OpenIdAuthenticationMechanismDefinitionMapperImpl;
 import org.glassfish.soteria.cdi.spi.BeanDecorator;
 import org.glassfish.soteria.cdi.spi.WebXmlLoginConfig;
 import org.glassfish.soteria.identitystores.DatabaseIdentityStore;
@@ -38,10 +40,10 @@ import org.glassfish.soteria.identitystores.hash.Pbkdf2PasswordHashImpl;
 import org.glassfish.soteria.identitystores.jwt.JWTConfiguration;
 import org.glassfish.soteria.mechanisms.*;
 import org.glassfish.soteria.mechanisms.openid.OpenIdIdentityStore;
-import org.glassfish.soteria.mechanisms.openid.config.InMemoryOpenIdAuthenticationMechanismDefinitionRepository;
-import org.glassfish.soteria.mechanisms.openid.config.OpenIdAuthenticationMechanismDefinitionConsumer;
-import org.glassfish.soteria.mechanisms.openid.config.OpenIdAuthenticationMechanismDefinitionRepository;
-import org.glassfish.soteria.mechanisms.openid.config.OpenIdDefaultProviderIdConsumer;
+import org.glassfish.soteria.configuration.spi.openid.impl.InMemoryOpenIdAuthenticationMechanismDefinitionRepository;
+import org.glassfish.soteria.configuration.spi.openid.OpenIdAuthenticationMechanismDefinitionConsumer;
+import org.glassfish.soteria.configuration.spi.openid.OpenIdAuthenticationMechanismDefinitionRepository;
+import org.glassfish.soteria.configuration.spi.openid.OpenIdDefaultProviderIdConsumer;
 import org.glassfish.soteria.mechanisms.openid.controller.*;
 import org.glassfish.soteria.mechanisms.openid.domain.OpenIdContextImpl;
 
@@ -71,6 +73,7 @@ public class CdiExtension implements Extension {
     private List<OpenIdDefaultProviderIdConsumer> defaultConfigurationConsumer = new ArrayList<>();
     private OpenIdAuthenticationMechanismDefinitionRepository openIdAuthenticationMechanismRepository;
     private OidcIdentityStore identityStore;
+    private OpenIdAuthenticationMechanismDefinitionMapper openidConfigMapper;
 
     private boolean httpAuthenticationMechanismFound;
 
@@ -266,6 +269,9 @@ public class CdiExtension implements Extension {
         }
         if (beanClass.isAssignableFrom(OidcIdentityStore.class)) {
             identityStore = (OidcIdentityStore) event.getBean();
+        }
+        if (beanClass.isAssignableFrom(OpenIdAuthenticationMechanismDefinitionMapper.class)) {
+            openidConfigMapper = (OpenIdAuthenticationMechanismDefinitionMapper) event.getBean();
         }
 
         if (beanClass.isAssignableFrom(OpenIdAuthenticationMechanismDefinitionRepository.class)) {
@@ -471,8 +477,17 @@ public class CdiExtension implements Extension {
             configurationConsumer.forEach(consumer -> consumer.accept(openIdAuthenticationMechanismDefinitions));
             logActivatedAuthenticationMechanism(OpenIdAuthenticationMechanismDefinition.class, OpenIdAuthenticationMechanismDefinitionRepository.class);
 
+            if (openidConfigMapper == null) {
+                openidConfigMapper = new OpenIdAuthenticationMechanismDefinitionMapperImpl();
+                afterBeanDiscovery.addBean(new CdiProducer<OpenIdAuthenticationMechanismDefinitionMapper>()
+                        .scope(ApplicationScoped.class)
+                        .types(OpenIdAuthenticationMechanismDefinitionMapper.class)
+                        .addToId("OpenId Configuration Definition Mapper")
+                        .create(e -> openidConfigMapper));
+            }
+
             if (openIdAuthenticationMechanismRepository == null) {
-                openIdAuthenticationMechanismRepository = new InMemoryOpenIdAuthenticationMechanismDefinitionRepository(openIdAuthenticationMechanismDefinitions);
+                openIdAuthenticationMechanismRepository = new InMemoryOpenIdAuthenticationMechanismDefinitionRepository(openidConfigMapper, openIdAuthenticationMechanismDefinitions);
                 afterBeanDiscovery.addBean(new CdiProducer<OpenIdAuthenticationMechanismDefinitionRepository>()
                         .scope(ApplicationScoped.class)
                         .types(OpenIdAuthenticationMechanismDefinitionRepository.class)
