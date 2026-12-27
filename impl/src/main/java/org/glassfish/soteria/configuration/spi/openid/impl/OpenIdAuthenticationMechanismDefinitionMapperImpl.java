@@ -13,10 +13,11 @@ import org.glassfish.soteria.configuration.spi.openid.OpenIdAuthenticationMechan
 public class OpenIdAuthenticationMechanismDefinitionMapperImpl implements OpenIdAuthenticationMechanismDefinitionMapper {
 
     @Override
-    public OpenIdConfigurationDefinition apply(OpenIdAuthenticationMechanismDefinition definition) {
+    public OpenIdConfigurationDefinition apply(OpenIdAuthenticationMechanismDefinition definition, String providerId) {
         OpenIdConfigurationDefinition retValue = null;
         if (definition != null) {
             retValue = new OpenIdConfigurationDefinition();
+            retValue.setProviderId(providerId);
             retValue.setProviderURI(definition.providerURI());
             retValue.setProviderMetadata(this.map(definition.providerMetadata()));
 

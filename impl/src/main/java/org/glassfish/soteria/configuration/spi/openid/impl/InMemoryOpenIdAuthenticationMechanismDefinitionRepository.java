@@ -47,7 +47,7 @@ public class InMemoryOpenIdAuthenticationMechanismDefinitionRepository implement
         if (map != null) {
             retValue = new HashMap<>();
             for (Map.Entry<String, OpenIdAuthenticationMechanismDefinition> definition : map.entrySet()) {
-                OpenIdConfigurationDefinition configurationDefinition = mapper.apply(definition.getValue());
+                OpenIdConfigurationDefinition configurationDefinition = mapper.apply(definition.getValue(), definition.getKey());
                 retValue.put(definition.getKey(), configurationDefinition);
             }
         }

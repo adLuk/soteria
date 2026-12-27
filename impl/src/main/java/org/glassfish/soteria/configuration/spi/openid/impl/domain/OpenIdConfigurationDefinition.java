@@ -8,6 +8,8 @@ import java.util.Objects;
 
 public class OpenIdConfigurationDefinition {
 
+    protected String providerId;
+
     protected String providerURI;
 
     protected OpenIdProviderMetadataConfiguration providerMetadata;
@@ -76,10 +78,10 @@ public class OpenIdConfigurationDefinition {
     }
 
     public OpenIdConfigurationDefinition(
-            String providerURI, OpenIdProviderMetadataConfiguration providerMetadata, String clientId, String clientSecret,
-            OpenIdClaimsDefinitionConfiguration claims, OpenIdLogoutDefinition logout, String redirectURI,
-            boolean redirectToOriginalResource, String redirectToOriginalResourceExpression, String[] scopes,
-            String scopeExpression, String responseType, String responseMode, PromptType[] prompt,
+            String providerId,String providerURI, OpenIdProviderMetadataConfiguration providerMetadata, String clientId,
+            String clientSecret, OpenIdClaimsDefinitionConfiguration claims, OpenIdLogoutDefinition logout,
+            String redirectURI, boolean redirectToOriginalResource, String redirectToOriginalResourceExpression,
+            String[] scopes, String scopeExpression, String responseType, String responseMode, PromptType[] prompt,
             String promptExpression, DisplayType display, String displayExpression, boolean useNonce,
             String useNonceExpression, boolean useSession, String useSessionExpression, String[] extraParams,
             String extraParamsExpression, int jwksConnectionTimeout, String jwksConnectionTimeoutExpression,
@@ -87,6 +89,7 @@ public class OpenIdConfigurationDefinition {
             String tokenAutoRefreshExpression, int tokenMinValidity, String tokenMinValidityExpression,
             Class<?>[] qualifiers
     ) {
+        this.providerId = providerId;
         this.providerURI = providerURI;
         this.providerMetadata = providerMetadata;
         this.clientId = clientId;
@@ -119,6 +122,14 @@ public class OpenIdConfigurationDefinition {
         this.tokenMinValidity = tokenMinValidity;
         this.tokenMinValidityExpression = tokenMinValidityExpression;
         this.qualifiers = qualifiers;
+    }
+
+    public String getProviderId() {
+        return providerId;
+    }
+
+    public void setProviderId(String providerId) {
+        this.providerId = providerId;
     }
 
     public String getProviderURI() {
