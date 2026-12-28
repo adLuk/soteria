@@ -52,6 +52,8 @@ import java.time.Duration;
 import java.util.*;
 import java.util.logging.Level;
 import java.util.logging.Logger;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import static java.util.Collections.addAll;
@@ -61,6 +63,8 @@ import static org.glassfish.soteria.cdi.CdiUtils.*;
 public class CdiExtension implements Extension {
 
     private static final Logger LOGGER = Logger.getLogger(CdiExtension.class.getName());
+
+    final static Pattern lastIntPattern = Pattern.compile("[^0-9]+([0-9]+)$");
 
     private List<Bean<IdentityStore>> identityStoreBeans = new ArrayList<>();
     private List<Bean<HttpAuthenticationMechanism>> authenticationMechanismBeans = new ArrayList<>();
@@ -115,7 +119,7 @@ public class CdiExtension implements Extension {
         if (annotatedType.isAnnotationPresent(OpenIdAuthenticationMechanismDefinition.class)) {
             OpenIdAuthenticationMechanismDefinition definition = annotatedType.getAnnotation(OpenIdAuthenticationMechanismDefinition.class);
             validateOpenIdParametersFormat(definition);
-            String key = getProviderIdFromDefinition(definition, annotatedType);
+            String key = getProviderIdFromDefinition(definition, annotatedType, openIdAuthenticationMechanismDefinitions.keySet());
             if (defaultOIdcProvider == null) {
                 defaultOIdcProvider = key;
             }
@@ -125,16 +129,11 @@ public class CdiExtension implements Extension {
             OpenIdAuthenticationMechanismDefinition.List annotation = annotatedType.getAnnotation(OpenIdAuthenticationMechanismDefinition.List.class);
             for (OpenIdAuthenticationMechanismDefinition definition : annotation.value()) {
                 validateOpenIdParametersFormat(definition);
-                String key = getProviderIdFromDefinition(definition, annotatedType);
-                if (openIdAuthenticationMechanismDefinitions.containsKey(key)) {
-                    // TOOD log duplicit key definition first come first win we are security.
-                    eventIn.veto();
-                } else {
-                    if (defaultOIdcProvider == null) {
-                        defaultOIdcProvider = key;
-                    }
-                    openIdAuthenticationMechanismDefinitions.put(key, definition);
+                String key = getProviderIdFromDefinition(definition, annotatedType, openIdAuthenticationMechanismDefinitions.keySet());
+                if (defaultOIdcProvider == null) {
+                    defaultOIdcProvider = key;
                 }
+                openIdAuthenticationMechanismDefinitions.put(key, definition);
             }
         }
         if (eventIn.getAnnotatedType().isAnnotationPresent(MultiOpenIdAuthenticationMechanismDefinition.class)) {
@@ -143,6 +142,10 @@ public class CdiExtension implements Extension {
             for (NamedOpenIdDefinition openIdAuthenticationMechanismDefinition : multiOpenIdAuthenticationMechanismDefinition.value()) {
                 String key = openIdAuthenticationMechanismDefinition.name();
                 OpenIdAuthenticationMechanismDefinition definition = openIdAuthenticationMechanismDefinition.definition();
+                if (openIdAuthenticationMechanismDefinitions.containsKey(key)) {
+                    eventIn.veto();
+                    LOGGER.log(Level.SEVERE, "Duplicit key: {0} for IODC provider configuration {1} is veto out.", new Object[]{key, definition});
+                }
                 validateOpenIdParametersFormat(definition);
                 openIdAuthenticationMechanismDefinitions.put(key, definition);
             }
@@ -597,15 +600,53 @@ public class CdiExtension implements Extension {
     }
 
     protected <T> String getProviderIdFromDefinition(
-            OpenIdAuthenticationMechanismDefinition definition, AnnotatedType<T> annotatedType
+            OpenIdAuthenticationMechanismDefinition definition, AnnotatedType<T> annotatedType, Set<String> usedKeys
     ) {
-        String retValue;
+        String retValue = null;
         Class<?>[] qualifiers = definition.qualifiers();
-        if (qualifiers.length == 0) {
-            retValue = annotatedType.getJavaClass().getName();
-        } else {
-            retValue = qualifiers[0].getName();
+        String className = annotatedType.getJavaClass().getName();
+        Set<String> qualifierNames = new HashSet<>();
+        if (qualifiers != null) {
+            for (Class<?> clazz : qualifiers) {
+                qualifierNames.add(clazz.getName());
+            }
+        }
+        if (!usedKeys.contains(className)) {
+            retValue = className;
+        } else if (!qualifierNames.isEmpty()) {
+            for (String qualifierName : qualifierNames) {
+                if (!usedKeys.contains(qualifierName)) {
+                    retValue = qualifierName;
+                    break;
+                }
+            }
+        }
+
+        if (retValue == null) {
+            retValue = increaseSuffixNumber(className, usedKeys);
         }
         return retValue;
     }
+
+    protected String increaseSuffixNumber(String text, Set<String> usedKeys) {
+        String retValue;
+        if (text != null && !text.isBlank()) {
+            Matcher matcher = lastIntPattern.matcher(text);
+            int lastNumberInt;
+            if (matcher.find()) {
+                String someNumberStr = matcher.group(1);
+                lastNumberInt = Integer.parseInt(someNumberStr);
+                text = text.substring(0, text.length() - someNumberStr.length());
+                lastNumberInt++;
+            } else {
+                lastNumberInt = 0;
+            }
+            do {
+                retValue = text + "_" + lastNumberInt;
+                lastNumberInt++;
+            } while (usedKeys.contains(retValue));
+        }
+        return text;
+    }
+
 }
