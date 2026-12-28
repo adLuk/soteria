@@ -9,6 +9,8 @@ import org.glassfish.soteria.configuration.spi.openid.impl.domain.OpenIdConfigur
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 /**
  * In-memory implementation of {@link OpenIdAuthenticationMechanismDefinitionRepository}. Used as default implementation
@@ -16,6 +18,11 @@ import java.util.Map;
  */
 public class InMemoryOpenIdAuthenticationMechanismDefinitionRepository
         implements OpenIdAuthenticationMechanismDefinitionRepository, OpenIdAuthenticationMechanismDefinitionConsumer {
+    /**
+     * Logger for this repository class.
+     */
+    protected static final Logger LOGGER = Logger.getLogger(InMemoryOpenIdAuthenticationMechanismDefinitionRepository.class.getName());
+
     /**
      * Map of OpenID configuration definitions, where key is the OpenID provider URL.
      */
@@ -39,6 +46,7 @@ public class InMemoryOpenIdAuthenticationMechanismDefinitionRepository
             throw new IllegalArgumentException("mapper cannot be null");
         }
         this.mapper = mapper;
+        LOGGER.log(Level.FINE, "In memory OpenID repository created with {0} mapper instance", mapper);
     }
 
     /**
@@ -50,6 +58,8 @@ public class InMemoryOpenIdAuthenticationMechanismDefinitionRepository
     @Override
     public void accept(Map<String, OpenIdAuthenticationMechanismDefinition> map) {
         this.map = convertMap(map);
+        LOGGER.log(Level.FINE, "Accepted configuration map: {0} and processed to {1}",
+                new Object[]{map, this.map});
     }
 
     /**
@@ -68,6 +78,8 @@ public class InMemoryOpenIdAuthenticationMechanismDefinitionRepository
         if (map.containsKey(id)) {
             retValue = map.get(id);
         }
+        LOGGER.log(Level.FINE, "Search for provider configuration with id: {0} produced: {1}",
+                new Object[]{id, retValue});
         return retValue;
     }
 
@@ -90,6 +102,8 @@ public class InMemoryOpenIdAuthenticationMechanismDefinitionRepository
                 retValue = true;
             }
         }
+        LOGGER.log(Level.FINE, "Attempt to add provider with id: {0} and configuration {1} ended with result: {2}",
+                new Object[]{id, definition, retValue});
         return retValue;
     }
 
@@ -109,13 +123,24 @@ public class InMemoryOpenIdAuthenticationMechanismDefinitionRepository
                 OpenIdConfigurationDefinition configurationDefinition = mapper.apply(definition.getValue(),
                         definition.getKey());
                 if (configurationDefinition != null) {
+                    LOGGER.log(Level.FINER, "Conversion of provider configuration with id: {0} and " +
+                                    "configuration {1} result in {2}",
+                            new Object[]{definition.getKey(), definition.getValue(), configurationDefinition});
                     retValue.put(definition.getKey(), configurationDefinition);
+                } else {
+                    LOGGER.log(Level.FINER, "Conversion of provider configuration with id: {0} and " +
+                                    "configuration {1} failed",
+                            new Object[]{definition.getKey(), definition.getValue()});
                 }
             }
             if (retValue.isEmpty()) {
+                LOGGER.log(Level.FINER, "Conversion of provider configuration map: {0} no valid configuration",
+                        map);
                 retValue = null;
             }
         }
+        LOGGER.log(Level.FINE, "Conversion of provider configuration map: {0} produced: {1}",
+                new Object[]{map, retValue});
         return retValue;
     }
 }
