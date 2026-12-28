@@ -82,6 +82,22 @@
             </plugins>
         </pluginManagement>
         <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <argLine>
+                        --add-reads org.glassfish.soteria=org.junit.jupiter.api
+                        --add-reads org.glassfish.soteria=org.mockito
+                        --add-reads org.glassfish.soteria=org.mockito.junit.jupiter
+                        --add-opens org.glassfish.soteria/org.glassfish.soteria.configuration.spi.openid.impl=org.junit.platform.commons,org.mockito
+                        --add-opens org.glassfish.soteria/org.glassfish.soteria.mechanisms.openid=org.junit.platform.commons,org.mockito
+                        --add-opens org.glassfish.soteria/org.glassfish.soteria.mechanisms.openid.controller=org.junit.platform.commons,org.mockito
+                        --add-opens org.glassfish.soteria/org.glassfish.soteria.cdi=org.junit.platform.commons,org.mockito
+                    </argLine>
+                </configuration>
+            </plugin>
+
             <!-- Creates the OSGi MANIFEST.MF file -->
             <plugin>
                 <groupId>org.apache.felix</groupId>
