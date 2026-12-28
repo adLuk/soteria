@@ -1,5 +1,6 @@
 package org.glassfish.soteria.configuration.spi.openid.impl;
 
+import jakarta.inject.Inject;
 import jakarta.security.enterprise.authentication.mechanism.http.OpenIdAuthenticationMechanismDefinition;
 import org.glassfish.soteria.configuration.spi.openid.OpenIdAuthenticationMechanismDefinitionConsumer;
 import org.glassfish.soteria.configuration.spi.openid.OpenIdAuthenticationMechanismDefinitionMapper;
@@ -15,15 +16,14 @@ public class InMemoryOpenIdAuthenticationMechanismDefinitionRepository implement
 
     protected OpenIdAuthenticationMechanismDefinitionMapper mapper;
 
+    @Inject
     public InMemoryOpenIdAuthenticationMechanismDefinitionRepository(
-            OpenIdAuthenticationMechanismDefinitionMapper mapper,
-            Map<String, OpenIdAuthenticationMechanismDefinition> map
+            OpenIdAuthenticationMechanismDefinitionMapper mapper
     ) {
         if (mapper == null) {
             throw new IllegalArgumentException("mapper cannot be null");
         }
         this.mapper = mapper;
-        this.map = convertMap(map);
     }
 
     @Override
@@ -33,6 +33,9 @@ public class InMemoryOpenIdAuthenticationMechanismDefinitionRepository implement
 
     @Override
     public OpenIdConfigurationDefinition apply(String id) {
+        if (map == null) {
+            throw new IllegalStateException("Repository has not been initialized!");
+        }
         OpenIdConfigurationDefinition retValue = null;
         if (map.containsKey(id)) {
             retValue = map.get(id);

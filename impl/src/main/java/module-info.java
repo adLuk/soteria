@@ -23,6 +23,7 @@ module org.glassfish.soteria {
     exports org.glassfish.soteria.authorization.spi;
     exports org.glassfish.soteria.authorization.spi.impl;
     exports org.glassfish.soteria.cdi;
+    exports org.glassfish.soteria.cdi.openid;
     exports org.glassfish.soteria.cdi.spi;
     exports org.glassfish.soteria.cdi.spi.impl;
     exports org.glassfish.soteria.identitystores;
